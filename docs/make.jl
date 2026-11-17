@@ -5,5 +5,5 @@ makedocs(
     sitename = "jdl",
     modules = [jdl],
     pages = ["Home" => "index.md"],
-    remotes = nothing,
+    format = Documenter.HTML(edit_link = "main"),
 )
