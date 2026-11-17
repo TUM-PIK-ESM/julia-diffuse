@@ -6,3 +6,11 @@ specification, D23 and D50). Functions that compile code need Reactant loaded.
 ```@docs
 jdl.Testing.run_on_reactant
 ```
+
+```@docs
+jdl.Testing.for_each_precision
+```
+
+```@docs
+jdl.Testing.check_paths
+```

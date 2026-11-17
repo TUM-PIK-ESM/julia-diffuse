@@ -3,3 +3,8 @@ Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 Lux = "b2108857-7c20-44ae-9111-449ecde12c47"
 Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[compat]
+Enzyme = "=0.13.219"
+Lux = "=1.32.1"
+Reactant = "=0.2.308"

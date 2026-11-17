@@ -50,3 +50,48 @@ using jdl.Testing: run_on_reactant
         @test r.total ≈ 6.0 && r.total isa Float64    
     end
 end
+
+using Test
+using jdl.Testing: check_paths, for_each_precision
+
+struct CaptureTestSet <: Test.AbstractTestSet
+    description::String
+    results::Vector{Any}
+end
+
+CaptureTestSet(desc; kwargs...) = CaptureTestSet(desc, Any[])
+Test.record(ts::CaptureTestSet, r) = (push!(ts.results, r); r)
+Test.finish(ts::CaptureTestSet) = ts
+
+captured_failures(ts) = count(r -> r isa Test.Fail, ts.results)
+
+@testset "check_paths" begin
+    @testset "correct function passes in both precisions" begin
+        for_each_precision() do T
+            x = T[1, 2, 3]
+            r = check_paths(x -> x ./ 2 .+ one(T), x; T)
+            @test r ≈ T[1.5, 2, 2.5]
+        end
+    end
+
+    @testset "Float64 literal is caught (WP2 DoD)" begin
+        ts = @testset CaptureTestSet "promotes" begin
+            check_paths(x -> 0.5 .* x, Float32[1,2]; T = Float32)
+        end
+        @test captured_failures(ts) >= 1
+    end
+
+    @testset "same function is fine in Float64" begin
+        ts = @testset CaptureTestSet "no promotion" begin
+            check_paths(x -> 0.5 .* x, [1.0, 2.0]; T = Float64)
+        end
+        @test all(r -> r isa Test.Pass, ts.results)
+    end
+
+    @testset "tuple results are checked element by element" begin
+        ts = @testset CaptureTestSet "tuple" begin
+            check_paths(x -> (x .* 2, sum(x) * 0.5), Float32[1, 2]; T = Float32)
+        end
+        @test captured_failures(ts) >= 1
+    end
+end
