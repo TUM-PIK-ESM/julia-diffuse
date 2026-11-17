@@ -1,0 +1,21 @@
+name = "jdl"
+uuid = "a2be057d-976d-4a0e-80c2-33fe0d909b1b"
+version = "0.1.0"
+authors = ["Simon Köhl <simon.koehl@tum.de>"]
+
+[deps]
+ReactantCore = "a3311ec8-5e00-46d5-b541-4f83e724a433"
+
+[weakdeps]
+Lux = "b2108857-7c20-44ae-9111-449ecde12c47"
+Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
+
+[extensions]
+jdlLuxExt = "Lux"
+jdlReactantExt = "Reactant"
+
+[compat]
+Reactant = "=0.2.308"
+ReactantCore = "=0.1.26"
+julia = "1.12"
+Lux = "=1.32.1"
