@@ -14,6 +14,9 @@ const GROUP = get(ENV, "JDL_TEST_GROUP", "all")
             @test Base.get_extension(jdl, :jdlEnzymeExt) !== nothing
         end
     end
+    if GROUP in ("all", "reactant")
+        include("test_harness.jl")
+    end
     if GROUP == "sharding"
         @testset "simulated devices" begin
             @test length(Reactant.devices()) >= 2
