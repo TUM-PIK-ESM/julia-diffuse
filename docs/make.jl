@@ -1,11 +1,20 @@
 using Documenter
 using jdl
 
+DocMeta.setdocmeta!(jdl, :DocTestSetup, :(using jdl); recursive = true)
+
 makedocs(
     sitename = "jdl",
     modules = [jdl],
     pages = [
     "Home" => "index.md",
+    "Design" => "design.md",
+    "API reference" => [
+        "Diffusion models and schedules" => "api/models.md",
+        "Timers" => "api/timers.md",
+        "Prediction types" => "api/predictions.md",
+        "Training building blocks" => "api/training.md",
+    ],
     "Testing utilities" => "testing.md",
     ],
     format = Documenter.HTML(edit_link = "main"),
