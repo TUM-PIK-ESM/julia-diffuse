@@ -13,6 +13,8 @@ const GROUP = get(ENV, "JDL_TEST_GROUP", "all")
             @test Base.get_extension(jdl, :jdlLuxExt) !== nothing
             @test Base.get_extension(jdl, :jdlEnzymeExt) !== nothing
         end
+        include("references.jl")
+        include("test_references.jl")
         include("test_harness.jl")
     end
 
