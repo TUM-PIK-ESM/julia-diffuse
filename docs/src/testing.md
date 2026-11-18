@@ -14,3 +14,7 @@ jdl.Testing.for_each_precision
 ```@docs
 jdl.Testing.check_paths
 ```
+
+```@docs
+jdl.Testing.check_gradient
+```

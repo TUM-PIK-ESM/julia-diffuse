@@ -2,6 +2,12 @@ module Testing
 
 using Test
 
+function require_extension(name::Symbol, pkgs::String)
+    ext = Base.get_extension(parentmodule(@__MODULE__), name)
+    ext === nothing && error("This check needs $pkgs. Load it with `using $pkgs`.")
+    return ext
+end
+
 """
     run_on_reactant(f, args...)
 
@@ -9,10 +15,8 @@ Compile `f(args...)` with Reactant, run it, and return the result as plain
 Julia values. All array and number arguments are traced (not compile-time
 constants). Requires `using Reactant`.
 """
-function run_on_reactant(f::F, args::Vararg{Any, N}) where {F, N}
-    ext = Base.get_extension(parentmodule(@__MODULE__), :jdlReactantExt)
-    ext === nothing && error("run_on_reactant needs Reactant. Load it with `using Reactant`.")
-    return ext.run_on_reactant(f, args...)
+function run_on_reactant(f::F, args::Vararg{Any,N}) where {F,N}
+    return require_extension(:jdlReactantExt, "Reactant").run_on_reactant(f, args...)
 end
 
 """
@@ -55,5 +59,41 @@ float_types(x) = ()
 approx_nested(a, b; kw...) = isapprox(a, b; kw...)
 approx_nested(a::Tuple, b::Tuple; kw...) = length(a) == length(b) && all(approx_nested(x,y; kw...) for (x,y) in zip(a, b))
 approx_nested(a::NamedTuple, b::NamedTuple; kw...) = keys(a) == keys(b) && approx_nested(values(a), values(b); kw...)
+
+
+function finite_difference_gradient(f::F, x::AbstractArray{Float64}) where {F}
+    g = similar(x)
+    xp = copy(x)
+    
+    for i in eachindex(x)
+        h = 1e-6 * max(1.0, abs(x[i]))
+        xp[i] = x[i] + h; fp = f(xp)
+        xp[i] = x[i] - h; fm = f(xp)
+        xp[i] = x[i]
+        g[i] = (fp - fm) / 2h
+    end
+    return g
+end
+
+"""
+    check_gradient(f, x; rtol = 1e-6, atol = 0.0)
+
+Test the gradient of the scalar function `f` at `x` (a `Float64` array) computed
+with Enzyme on the plain path and compiled under Reactant, against central finite
+differences. Returns the plain-path gradient. Requires `using Reactant, Enzyme`.
+
+For array-valued functions, check `x -> sum(w .* g(x))` with a fixed random `w`.
+To differentiate with respect to one argument, capture the others in a closure.
+"""
+function check_gradient(f::F, x::AbstractArray; rtol = 1e-6, atol = 0.0) where {F}
+    eltype(x) == Float64 || error("check_gradient needs a Float64 array (finite differences run in Float64); got $(eltype(x)).")
+
+    reference = finite_difference_gradient(f, x)
+    plain = require_extension(:jdlEnzymeExt, "Enzyme").enzyme_gradient(f, x)
+    compiled = require_extension(:jdlReactantEnzymeExt, "Reactant, Enzyme").reactant_enzyme_gradient(f, x)
+    @test isapprox(plain, reference; rtol, atol)
+    @test isapprox(compiled, reference; rtol, atol)
+    return plain
+end
 
 end

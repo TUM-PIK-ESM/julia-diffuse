@@ -95,3 +95,30 @@ captured_failures(ts) = count(r -> r isa Test.Fail, ts.results)
         @test captured_failures(ts) >= 1
     end
 end
+
+using jdl.Testing: check_gradient, finite_difference_gradient
+
+@testset "finite_difference_gradient" begin
+    x = [0.3, -1.2, 2.5]
+    @test finite_difference_gradient(x -> sum(x .^ 2), x) ≈ 2 .* x rtol = 1e-8
+    @test finite_difference_gradient(x -> sum(sin.(x)), x) ≈ cos.(x) rtol = 1e-8
+end
+
+@testset "check_gradient" begin
+    @testset "simple function passes" begin
+        x = [0.3, -1.2, 2.5]
+        g = check_gradient(x -> sum(sin.(x) .* x), x)
+        @test g ≈ cos.(x) .* x .+ sin.(x)
+    end
+
+    @testset "gradient through a closure (θ-style)" begin
+        data = [1.0, 2.0, 3.0]
+        θ = [0.5, -0.2, 0.1]
+        g = check_gradient(θ -> sum(tanh.(θ .* data)), θ)
+        @test g ≈ data .* (1 .- tanh.(θ .* data) .^ 2)
+    end
+
+    @testset "rejects Float32" begin
+        @test_throws ErrorException check_gradient(x -> sum(x), Float32[1, 2])
+    end
+end

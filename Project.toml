@@ -16,6 +16,7 @@ Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
 jdlEnzymeExt = "Enzyme"
 jdlLuxExt = "Lux"
 jdlReactantExt = "Reactant"
+jdlReactantEnzymeExt = ["Reactant", "Enzyme"]
 
 [compat]
 Enzyme = "0.13.219"
