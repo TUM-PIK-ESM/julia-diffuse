@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [plain, reactant, sharding]
+        group: [all, sharding]
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -27,6 +27,18 @@ jobs:
         env:
           JDL_TEST_GROUP: ${{ matrix.group }}
           XLA_FLAGS: ${{ matrix.group == 'sharding' && '--xla_force_host_platform_device_count=4' || '' }}
+  
+  noreactant:
+    name: Without Reactant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12.6'
+      - uses: julia-actions/cache@v2
+      - run: julia --project=test/noreactant -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=test/noreactant test/noreactant/runtests.jl
 
   docs:
     name: Documentation
