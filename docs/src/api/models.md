@@ -22,6 +22,7 @@ AbstractSchedule
 beta
 beta_integral
 LinearSchedule
+CosineSchedule
 ```
 
 ## Models

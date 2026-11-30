@@ -47,7 +47,9 @@ function check_paths(f::F, args::Vararg{Any, N}; T::Type{<:AbstractFloat}, rtol 
     compiled = run_on_reactant(f, args...)
     @test all(==(T), float_types(plain))
     @test all(==(T), float_types(compiled))
-    @test approx_nested(plain, compiled; rtol, atol)
+    agree = approx_nested(plain, compiled; rtol, atol)
+    agree || @error "check_paths: plain and compiled results differ" args plain compiled
+    @test agree
     return plain
 end
 
