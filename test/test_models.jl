@@ -57,3 +57,55 @@ end
         @test σ32 ≈ σ64 rtol = 1e-5
     end
 end
+
+@testset "Flow" begin
+    model = Flow()
+
+    @testset "both paths, both precisions" begin
+        for_each_precision() do T
+            for t in T.([0.0, 0.3, 1.0])
+                check_paths(t -> signal_level(model, t), t; T)
+                check_paths(t -> noise_level(model, t), t; T)
+            end
+            for t in T.([0.0, 0.3, 0.9])          # f and g are infinite at t = 1
+                check_paths(t -> sde_coefficients(model, t), t; T)
+            end
+        end
+    end
+
+    @testset "hand-computed values" begin
+        @test signal_level(model, 0.0) == 1.0 && noise_level(model, 0.0) == 0.0
+        @test signal_level(model, 1.0) == 0.0 && noise_level(model, 1.0) == 1.0
+        f, g = sde_coefficients(model, 0.5)
+        @test f ≈ -2.0
+        @test g ≈ sqrt(2.0)
+    end
+
+    @testset "α + σ = 1" begin
+        for t in range(0.0, 1.0; length = 11)
+            @test signal_level(model, t) + noise_level(model, t) ≈ 1
+        end
+    end
+end
+
+@testset "EDM" begin
+    model = EDM()
+
+    @testset "both paths, both precisions" begin
+        for_each_precision() do T
+            for t in T.([0.0, 0.5, 80.0])
+                check_paths(t -> signal_level(model, t), t; T)
+                check_paths(t -> noise_level(model, t), t; T)
+                check_paths(t -> sde_coefficients(model, t), t; T)
+            end
+        end
+    end
+
+    @testset "hand-computed values" begin
+        @test signal_level(model, 2.0) == 1.0
+        @test noise_level(model, 2.0) == 2.0
+        f, g = sde_coefficients(model, 2.0)
+        @test f == 0.0
+        @test g ≈ 2.0
+    end
+end

@@ -76,3 +76,71 @@ function sde_coefficients(m::SDE, t)
     b = beta(m.schedule, t)
     return (-b / 2, sqrt(b))
 end
+
+"""
+    Flow()
+
+Rectified-flow diffusion model: data and noise are joined by a straight line.
+
+# Formula
+```math
+\\alpha_t = 1 - t, \\qquad \\sigma_t = t, \\qquad
+f(t) = -\\frac{1}{1 - t}, \\qquad g(t) = \\sqrt{\\frac{2t}{1 - t}} .
+```
+
+# Conventions
+- Time runs from data to noise: ``t = 0`` is data, ``t = 1`` is pure noise.
+- ``\\alpha_t`` and ``\\sigma_t`` are valid for ``t \\in [0, 1]``; ``f`` and ``g`` for
+  ``t \\in [0, 1)`` (both are infinite at ``t = 1``). Formulas are exact, with no clipping.
+- Results have the number type of ``t``.
+- The parameterization is fixed; there is no time-scale parameter.
+
+# Arguments
+None.
+
+# Example
+```jldoctest
+julia> Flow()
+Flow()
+```
+"""
+struct Flow <: AbstractDiffusionModel end
+
+signal_level(::Flow, t) = one(t) - t
+noise_level(::Flow, t) = t
+
+function sde_coefficients(::Flow, t)
+    return (-one(t) / (one(t) - t), sqrt(2t / (one(t) - t)))
+end
+
+"""
+    EDM()
+
+Variance-exploding diffusion model of Karras et al. (EDM): time is the noise level.
+
+# Formula
+```math
+\\alpha_t = 1, \\qquad \\sigma_t = t, \\qquad f(t) = 0, \\qquad g(t) = \\sqrt{2t} .
+```
+
+# Conventions
+- Time runs from data to noise: ``t = 0`` is data. Time *is* the noise level, so the
+  noise end (e.g. ``t = 80``) is chosen by the timer, not the model.
+- Valid for ``t \\ge 0``. Formulas are exact, with no clipping.
+- Results have the number type of ``t``.
+- The parameterization is fixed; there is no time-scale parameter.
+
+# Arguments
+None.
+
+# Example
+```jldoctest
+julia> EDM()
+EDM()
+```
+"""
+struct EDM <: AbstractDiffusionModel end
+
+signal_level(::EDM, t) = one(t)
+noise_level(::EDM, t) = t
+sde_coefficients(::EDM, t) = (zero(t), sqrt(2t))
