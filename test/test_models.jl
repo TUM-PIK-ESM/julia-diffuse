@@ -1,0 +1,59 @@
+using jdl.Testing: check_paths, for_each_precision
+
+# Composite Simpson rule on [0, t] (independent check of integrals, D5a).
+function simpson(f, t; n = 2000)
+    h = t / n
+    s = f(0.0) + f(t)
+    for i in 1:n-1
+        s += (isodd(i) ? 4 : 2) * f(i * h)
+    end
+    return s * h / 3
+end
+
+@testset "LinearSchedule and SDE" begin
+    sched = LinearSchedule(b_min = 0.1, b_max = 20.0)
+    model = SDE(sched)
+
+    @testset "both paths, both precisions" begin
+        for_each_precision() do T
+            for t in T.([0.0, 1e-3, 0.3, 1.0])
+                check_paths(t -> beta(sched, t), t; T)
+                check_paths(t -> beta_integral(sched, t), t; T)
+                check_paths(t -> signal_level(model, t), t; T)
+                check_paths(t -> noise_level(model, t), t; T)
+                check_paths(t -> sde_coefficients(model, t), t; T)
+            end
+        end
+    end
+
+    @testset "endpoint values" begin
+        @test beta(sched, 0.0) == 0.1
+        @test beta(sched, 1.0) == 20.0
+        @test signal_level(model, 0.0) == 1.0
+        @test noise_level(model, 0.0) == 0.0
+    end
+
+    @testset "integral matches quadrature of beta" begin
+        for t in [0.1, 0.5, 1.0]
+            @test beta_integral(sched, t) ≈ simpson(τ -> beta(sched, τ), t) rtol = 1e-10
+        end
+    end
+
+    @testset "variance preserving: α² + σ² = 1" begin
+        for t in range(0.0, 1.0; length = 11)
+            @test signal_level(model, t)^2 + noise_level(model, t)^2 ≈ 1
+        end
+    end
+
+    @testset "σ increases with t" begin
+        σs = [noise_level(model, t) for t in range(0.0, 1.0; length = 101)]
+        @test issorted(σs) && allunique(σs)
+    end
+
+    @testset "σ accurate near t = 0 in Float32" begin
+        t = 1f-6
+        σ32 = noise_level(model, t)
+        σ64 = noise_level(model, Float64(t))
+        @test σ32 ≈ σ64 rtol = 1e-5
+    end
+end

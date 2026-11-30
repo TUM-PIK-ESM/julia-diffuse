@@ -16,4 +16,9 @@ using jdl
         @test err isa ErrorException
         @test occursin("using Reactant", sprint(showerror, err))
     end
+    
+    @testset "models work without Reactant" begin
+        model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+        @test noise_level(model, 0.5f0) isa Float32
+    end
 end

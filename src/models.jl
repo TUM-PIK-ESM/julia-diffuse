@@ -39,27 +39,40 @@ in the number type of `t`.
 function sde_coefficients end
 
 """
-    AbstractSchedule
+    SDE(schedule)
 
-Supertype of noise schedules ``\\beta(t)`` for the variance-preserving [`SDE`].
+Variance-preserving diffusion model driven by a noise schedule ``\\beta``.
 
-Required methods (see the design specification, D53):
-- [`beta`](@ref)`(schedule, t)`
-- [`beta_integral`](@ref)`(schedule, t)`
+# Formula
+```math
+\\alpha_t = \\exp\\Big(-\\tfrac12 \\int_0^t \\beta(\\tau)\\, \\mathrm{d}\\tau\\Big), \\qquad
+\\sigma_t = \\sqrt{1 - \\alpha_t^2}, \\qquad
+f(t) = -\\tfrac12 \\beta(t), \\qquad g(t) = \\sqrt{\\beta(t)} .
+```
+
+# Conventions
+- Time runs from data to noise: ``t = 0`` is data (``\\alpha_0 = 1``, ``\\sigma_0 = 0``).
+- Valid on the schedule's time range; formulas are exact, with no clipping.
+- ``\\alpha_t^2 + \\sigma_t^2 = 1`` for all ``t``.
+- Results have the number type of ``t``.
+
+# Arguments
+- `schedule`: an [`AbstractSchedule`](@ref), e.g. [`LinearSchedule`](@ref).
+
+# Example
+```jldoctest
+julia> SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+SDE{LinearSchedule{Float64}}(LinearSchedule{Float64}(0.1, 20.0, 1.0))
+```
 """
-abstract type AbstractSchedule end
+struct SDE{S<:AbstractSchedule} <: AbstractDiffusionModel
+    schedule::S
+end
 
-"""
-    beta(schedule, t)
+signal_level(m::SDE, t) = exp(-beta_integral(m.schedule, t) / 2)
+noise_level(m::SDE, t) = sqrt(-expm1(-beta_integral(m.schedule, t)))
 
-Noise rate ``\\beta(t)`` of `schedule` at the scalar time `t`, in the number type of `t`.
-"""
-function beta end
-
-"""
-    beta_integral(schedule, t)
-
-Integrated noise rate ``\\int_0^t \\beta(\\tau)\\, \\mathrm{d}\\tau`` of `schedule` at the
-scalar time `t`, in the number type of `t`.
-"""
-function beta_integral end
+function sde_coefficients(m::SDE, t)
+    b = beta(m.schedule, t)
+    return (-b / 2, sqrt(b))
+end

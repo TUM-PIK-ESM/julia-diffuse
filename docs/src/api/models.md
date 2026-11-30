@@ -13,6 +13,7 @@ AbstractDiffusionModel
 signal_level
 noise_level
 sde_coefficients
+SDE
 ```
 
 ## Schedules
@@ -21,4 +22,5 @@ sde_coefficients
 AbstractSchedule
 beta
 beta_integral
+LinearSchedule
 ```
