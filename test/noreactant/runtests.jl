@@ -21,4 +21,6 @@ using jdl
         model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
         @test noise_level(model, 0.5f0) isa Float32
     end
+
+    @test forward_noise(Flow(), [1f0 1f0], [0f0 2f0], [0f0, 0.5f0]) == Float32[1 1.5]
 end

@@ -5,12 +5,14 @@ export AbstractDiffusionModel, AbstractSchedule, signal_level, noise_level,
        CosineSchedule,
        AbstractTimer, n_steps, grid_time, noise_end, data_end, VpTimer, HeunTimer,
        AbstractPrediction, X0Prediction, NoisePrediction, ScorePrediction, VPrediction, 
-       VelocityPrediction, to_x0_noise, from_x0_noise, Predictor, predict
+       VelocityPrediction, to_x0_noise, from_x0_noise, Predictor, predict,
+       forward_noise, training_target
 
 include("schedules.jl")
 include("models.jl")
 include("timers.jl")
 include("predictions.jl")
+include("training.jl")
 include("Testing.jl")
 
 end
