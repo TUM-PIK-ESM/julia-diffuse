@@ -13,5 +13,6 @@ to_host(x::Reactant.ConcreteRArray) = Array(x)
 to_host(x::Reactant.ConcreteRNumber) = Reactant.to_number(x)
 to_host(x::Union{Tuple, NamedTuple}) = map(to_host, x)
 to_host(x) = x
+jdl.number_type(x::Reactant.AnyTracedRArray) = Reactant.unwrapped_eltype(x)
 
 end

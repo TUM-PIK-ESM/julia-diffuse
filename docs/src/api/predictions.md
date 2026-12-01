@@ -12,6 +12,8 @@ CurrentModule = jdl
 AbstractPrediction
 to_x0_noise
 from_x0_noise
+Predictor
+predict
 ```
 
 ## Prediction types

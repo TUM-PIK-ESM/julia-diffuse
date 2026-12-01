@@ -217,3 +217,119 @@ function to_x0_noise(::VelocityPrediction, u, model, x, t)
     noise = @. 2σ * (u - f * x) / g^2
     return (@. (x - σ * noise) / α), noise
 end
+
+# Number type of an array (extended in the Reactant extension for traced arrays).
+number_type(x::AbstractArray) = eltype(x)
+
+"""
+    Predictor(network, output; trained_under = nothing)
+
+Wraps a network ``f(x, t, c, \\theta)`` and declares what it outputs.
+
+# Formula
+The network is called as `network(x, t, c, θ)` with
+- `x`: the state, last dimension ``n_{\\text{particles}}`` (D13);
+- `t`: a vector of length ``n_{\\text{particles}}`` (D14);
+- `c`: the context, `nothing` or an array with last dimension ``n_{\\text{particles}}`` (D15, D26);
+- `θ`: the parameters, any nested structure of arrays (D6, P2).
+
+# Conventions
+- `output` is the [`AbstractPrediction`](@ref) the network was trained to produce.
+- `trained_under`: cross-process sampling is not implemented yet (D27); only the default
+  `nothing` (the model used for sampling) is accepted.
+
+# Arguments
+- `network`: a function `(x, t, c, θ) -> output`.
+- `output`: the network's prediction type, e.g. `NoisePrediction()`.
+- `trained_under`: keep the default.
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> θ .* x, NoisePrediction());
+
+julia> p.output
+NoisePrediction()
+```
+"""
+struct Predictor{F,P<:AbstractPrediction,M}
+    network::F
+    output::P
+    trained_under::M
+end
+Predictor(network, output::AbstractPrediction; trained_under = nothing) =
+    Predictor(network, output, trained_under)
+
+"""
+    predict(target, predictor, model, x, t, c, θ)
+
+Evaluate `predictor`'s network at `(x, t, c, θ)` and return the quantity of prediction
+type `target` under `model` (D20).
+
+# Formula
+For a network of output type ``A`` and a requested type ``B``: the output unchanged if
+``A = B``, otherwise `from_x0_noise(B, to_x0_noise(A, output, …)…)` (D55).
+
+# Conventions
+- `t` is a scalar (expanded to a vector of length ``n_{\\text{particles}}`` for the
+  network) or a vector of length ``n_{\\text{particles}}``, used as is (D14).
+- `c` is `nothing` or an array with last dimension ``n_{\\text{particles}}`` and the number
+  type of `x` (D15, D24, D26). Mismatches are errors, never converted silently.
+- Checks use only sizes and types: under Reactant they run once, at trace time.
+- Domains of validity: see each prediction type.
+
+# Arguments
+- `target`: the requested [`AbstractPrediction`](@ref).
+- `predictor`: a [`Predictor`](@ref).
+- `model`: an [`AbstractDiffusionModel`](@ref).
+- `x`, `t`, `c`, `θ`: as described above.
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> zero(x), NoisePrediction());
+
+julia> predict(X0Prediction(), p, Flow(), [0.5 1.0], 0.5, nothing, nothing)
+1×2 Matrix{Float64}:
+ 1.0  2.0
+```
+"""
+function predict(target::AbstractPrediction, predictor::Predictor, model, x, t, c, θ)
+    check_trained_under(predictor)
+    n = size(x, ndims(x))
+    check_context(c, x, n)
+    output = predictor.network(x, network_time(t, n), c, θ)
+    return convert_prediction(target, predictor.output, output, model, x, conversion_time(t, x))
+end
+
+# Hub conversion (D55); a method for a specific pair of types overrides it by dispatch.
+function convert_prediction(target, source, output, model, x, t)
+    x0, noise = to_x0_noise(source, output, model, x, t)
+    return from_x0_noise(target, x0, noise, model, x, t)
+end
+convert_prediction(::P, ::P, output, model, x, t) where {P<:AbstractPrediction} = output
+
+check_trained_under(p::Predictor) = p.trained_under === nothing ||
+    throw(ArgumentError("cross-process sampling is not implemented yet (D27): " *
+                        "remove the `trained_under` keyword from the Predictor"))
+
+check_context(::Nothing, x, n) = nothing
+function check_context(c::AbstractArray, x, n)
+    size(c, ndims(c)) == n || throw(DimensionMismatch(
+        "the last dimension of c is $(size(c, ndims(c))), but x has $n particles; " *
+        "c must have one entry per particle (e.g. repeat(c, 1, …, $n))"))
+    Tc, Tx = number_type(c), number_type(x)
+    Tc == Tx || throw(ArgumentError(
+        "c is $Tc but the state is $Tx; convert with `$Tx.(c)`"))
+    return nothing
+end
+
+# t as the network sees it: always a vector of length n (D14).
+network_time(t::Number, n) = fill(t, n)
+function network_time(t::AbstractVector, n)
+    length(t) == n || throw(DimensionMismatch(
+        "t has length $(length(t)), but x has $n particles"))
+    return t
+end
+
+# t as the conversions see it: a scalar, or per-sample shaped (1, …, 1, n) to broadcast against x.
+conversion_time(t::Number, x) = t
+conversion_time(t::AbstractVector, x) = reshape(t, ntuple(_ -> 1, ndims(x) - 1)..., length(t))
