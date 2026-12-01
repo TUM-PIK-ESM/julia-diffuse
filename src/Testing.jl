@@ -2,7 +2,8 @@ module Testing
 
 using Test
 using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
-             n_steps, grid_time, noise_end, data_end, drift_coefficient, diffusion_coefficient
+             n_steps, grid_time, noise_end, data_end, drift_coefficient, diffusion_coefficient,
+             to_x0_noise, from_x0_noise
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -226,6 +227,55 @@ function test_timer_interface(timer)
                 @test noise_end(timer, T) == grid_time(timer, 1, T)
                 @test data_end(timer, T) == grid_time(timer, n + 1, T)
             end
+        end
+    end
+    return nothing
+end
+
+"""
+    test_prediction_interface(type, model; t_range = (0.0, 1.0), rtol = 1e-8)
+
+Conformance test for a custom [`AbstractPrediction`](@ref jdl.AbstractPrediction) (D55)
+under `model`, at interior points of `t_range`: round trips through
+``(\\hat x_0, \\hat\\varepsilon)`` in both directions with ``x_t = \\alpha_t \\hat x_0 +
+\\sigma_t \\hat\\varepsilon``; both paths in both precisions; first-order gradients of
+`to_x0_noise` and `from_x0_noise`. Requires `using Reactant, Enzyme`.
+"""
+function test_prediction_interface(type, model; t_range = (0.0, 1.0), rtol = 1e-8)
+    ts = interior_points(Float64.(t_range))
+    x0, noise, q = [0.3, -1.2, 0.8], [-0.5, 0.9, 0.1], [0.7, -0.2, 1.5]
+    state(t) = signal_level(model, t) .* x0 .+ noise_level(model, t) .* noise
+    @testset "prediction interface: $(nameof(typeof(type))), $(nameof(typeof(model)))" begin
+        @testset "round trips through (x̂₀, ε̂)" begin
+            for t in ts
+                x = state(t)
+                y0, ε = to_x0_noise(type, from_x0_noise(type, x0, noise, model, x, t), model, x, t)
+                @test y0 ≈ x0 rtol = rtol
+                @test ε ≈ noise rtol = rtol
+                y0, ε = to_x0_noise(type, q, model, x, t)
+                @test from_x0_noise(type, y0, ε, model, x, t) ≈ q rtol = rtol
+            end
+        end
+        @testset "both paths, both precisions" begin
+            t = ts[3]
+            x = state(t)
+            for_each_precision() do T
+                check_paths((a, b, x, t) -> from_x0_noise(type, a, b, model, x, t),
+                            T.(x0), T.(noise), T.(x), T(t); T)
+                check_paths((q, x, t) -> to_x0_noise(type, q, model, x, t), T.(q), T.(x), T(t); T)
+            end
+        end
+        @testset "first-order gradients" begin
+            t = ts[3]
+            x = state(t)
+            n = length(x0)
+            # All inputs active together, as in sampling and training. (Holding some inputs
+            # constant while others are active makes Enzyme reject results that mix constant
+            # and active memory, a pattern that does not occur in real use.)
+            check_gradient(z -> sum(from_x0_noise(type, z[1:n], z[n+1:2n], model, z[2n+1:3n], t)),
+                        vcat(x0, noise, x))
+            check_gradient(z -> sum(sum, to_x0_noise(type, z[1:n], model, z[n+1:2n], t)),
+                        vcat(q, x))
         end
     end
     return nothing

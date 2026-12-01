@@ -23,4 +23,5 @@ jdl.Testing.check_gradient
 jdl.Testing.test_diffusion_model_interface
 jdl.Testing.test_schedule_interface
 jdl.Testing.test_timer_interface
+jdl.Testing.test_prediction_interface
 ```

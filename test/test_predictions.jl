@@ -185,3 +185,16 @@ end
         check_gradient(x -> sum(predict(target, p, Flow(), x, 1.0, nothing, θ)), x)
     end
 end
+
+@testset "predict: first-order gradients with respect to x and θ" begin
+    model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+    x = [0.3 -1.2; 0.8 0.1]
+    θ = [0.5 -0.3; 0.2 0.4]
+    for (source, target) in ((NoisePrediction(), X0Prediction()),
+                             (VPrediction(), ScorePrediction()),
+                             (VelocityPrediction(), NoisePrediction()))
+        p = Predictor((x, t, c, θ) -> tanh.(θ .* x), source)
+        check_gradient(θ -> sum(predict(target, p, model, x, 0.4, nothing, θ)), θ)
+        check_gradient(x -> sum(predict(target, p, model, x, 0.4, nothing, θ)), x)
+    end
+end
