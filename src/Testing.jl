@@ -1,6 +1,7 @@
 module Testing
 
 using Test
+using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -98,4 +99,100 @@ function check_gradient(f::F, x::AbstractArray; rtol = 1e-6, atol = 0.0) where {
     return plain
 end
 
+# Composite Simpson rule on [0, t] (independent check of integrals, D5a).
+function simpson(f, t; n = 2000)
+    h = t / n
+    s = f(0.0) + f(t)
+    for i in 1:n-1
+        s += (isodd(i) ? 4 : 2) * f(i * h)
+    end
+    return s * h / 3
 end
+# Interior evaluation points of a time range: endpoints excluded on purpose.
+interior_points((t0, t1)) = [t0 + q * (t1 - t0) for q in (0.1, 0.3, 0.5, 0.7, 0.9)]
+
+"""
+    test_schedule_interface(schedule; t_range = (0.0, 1.0), rtol = 1e-6)
+
+Conformance test for a custom [`AbstractSchedule`](@ref jdl.AbstractSchedule) (D53),
+evaluated at interior points of `t_range`: traceability and number type on both paths
+in both precisions, ``\\beta \\ge 0``, `beta_integral` against numerical quadrature of
+`beta`, and first-order gradients. Requires `using Reactant, Enzyme`.
+"""
+function test_schedule_interface(schedule; t_range = (0.0, 1.0), rtol = 1e-6)
+    ts = interior_points(Float64.(t_range))
+    @testset "schedule interface: $(nameof(typeof(schedule)))" begin
+        @testset "both paths, both precisions" begin
+            for_each_precision() do T
+                for t in T.(ts)
+                    check_paths(t -> beta(schedule, t), t; T)
+                    check_paths(t -> beta_integral(schedule, t), t; T)
+                end
+            end
+        end
+        @testset "β ≥ 0" begin
+            @test all(t -> beta(schedule, t) >= 0, ts)
+        end
+        @testset "integral matches quadrature of β" begin
+            for t in ts
+                @test beta_integral(schedule, t) ≈ simpson(τ -> beta(schedule, τ), t) rtol = rtol
+            end
+        end
+        @testset "first-order gradients" begin
+            x = collect(ts)
+            check_gradient(x -> sum(beta.(Ref(schedule), x)), x)
+            check_gradient(x -> sum(beta_integral.(Ref(schedule), x)), x)
+        end
+    end
+    return nothing
+end
+
+# Scalar parts of sde_coefficients, for broadcasting: Reactant cannot hold arrays of tuples.
+drift_coefficient(model, t) = sde_coefficients(model, t)[1]
+diffusion_coefficient(model, t) = sde_coefficients(model, t)[2]
+
+"""
+    test_diffusion_model_interface(model; t_range = (0.0, 1.0), rtol = 1e-6)
+
+Conformance test for a custom [`AbstractDiffusionModel`](@ref jdl.AbstractDiffusionModel)
+(D52), evaluated at interior points of `t_range`: traceability and number type on both
+paths in both precisions; consistency of `sde_coefficients` with `signal_level` and
+`noise_level`, ``f = \\dot\\alpha / \\alpha`` and ``g^2 = \\mathrm{d}(\\sigma^2)/\\mathrm{d}t - 2 f \\sigma^2``,
+against finite differences; and first-order gradients. Requires `using Reactant, Enzyme`.
+"""
+function test_diffusion_model_interface(model; t_range = (0.0, 1.0), rtol = 1e-6)
+    ts = interior_points(Float64.(t_range))
+    @testset "diffusion model interface: $(nameof(typeof(model)))" begin
+        @testset "both paths, both precisions" begin
+            for_each_precision() do T
+                for t in T.(ts)
+                    check_paths(t -> signal_level(model, t), t; T)
+                    check_paths(t -> noise_level(model, t), t; T)
+                    check_paths(t -> sde_coefficients(model, t), t; T)
+                end
+            end
+        end
+        @testset "f and g agree with α and σ" begin
+            for t in ts
+                h = 1e-6 * max(1.0, abs(t))
+                α, σ = signal_level(model, t), noise_level(model, t)
+                dα = (signal_level(model, t + h) - signal_level(model, t - h)) / 2h
+                dσ² = (noise_level(model, t + h)^2 - noise_level(model, t - h)^2) / 2h
+                f, g = sde_coefficients(model, t)
+                @test f ≈ dα / α rtol = rtol atol = 1e-8
+                @test g^2 ≈ dσ² - 2f * σ^2 rtol = rtol atol = 1e-8
+            end
+        end
+        @testset "first-order gradients" begin
+            x = collect(ts)
+            check_gradient(x -> sum(signal_level.(Ref(model), x)), x)
+            check_gradient(x -> sum(noise_level.(Ref(model), x)), x)
+            check_gradient(x -> sum(drift_coefficient.(Ref(model), x)), x)
+            check_gradient(x -> sum(diffusion_coefficient.(Ref(model), x)), x)
+        end
+    end
+    return nothing
+end
+
+end
+

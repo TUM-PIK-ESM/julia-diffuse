@@ -18,3 +18,8 @@ jdl.Testing.check_paths
 ```@docs
 jdl.Testing.check_gradient
 ```
+
+```@docs
+jdl.Testing.test_diffusion_model_interface
+jdl.Testing.test_schedule_interface
+```

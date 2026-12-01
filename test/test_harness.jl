@@ -61,9 +61,28 @@ end
 
 CaptureTestSet(desc; kwargs...) = CaptureTestSet(desc, Any[])
 Test.record(ts::CaptureTestSet, r) = (push!(ts.results, r); r)
-Test.finish(ts::CaptureTestSet) = ts
 
-captured_failures(ts) = count(r -> r isa Test.Fail, ts.results)
+# Nested @testsets inherit the parent's type, so nested capture sets attach to their
+# parent capture set. The outermost one attaches to nothing, keeping captured
+# failures out of the real test results.
+function Test.finish(ts::CaptureTestSet)
+    if Test.get_testset_depth() > 0
+        parent = Test.get_testset()
+        parent isa CaptureTestSet && Test.record(parent, ts)
+    end
+    return ts
+end
+
+# Count failed tests, including those inside nested test sets.
+count_fails(::Test.Fail) = 1
+count_fails(ts::Test.AbstractTestSet) = sum(count_fails, ts.results; init = 0)
+count_fails(_) = 0
+
+count_errors(::Test.Error) = 1
+count_errors(ts::Test.AbstractTestSet) = sum(count_errors, ts.results; init = 0)
+count_errors(_) = 0
+
+captured_failures(ts) = count_fails(ts)
 
 @testset "check_paths" begin
     @testset "correct function passes in both precisions" begin

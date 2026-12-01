@@ -1,14 +1,4 @@
-using jdl.Testing: check_paths, for_each_precision
-
-# Composite Simpson rule on [0, t] (independent check of integrals, D5a).
-function simpson(f, t; n = 2000)
-    h = t / n
-    s = f(0.0) + f(t)
-    for i in 1:n-1
-        s += (isodd(i) ? 4 : 2) * f(i * h)
-    end
-    return s * h / 3
-end
+using jdl.Testing: check_paths, for_each_precision, simpson
 
 @testset "LinearSchedule and SDE" begin
     sched = LinearSchedule(b_min = 0.1, b_max = 20.0)
@@ -121,6 +111,11 @@ end
                 check_paths(t -> beta_integral(sched, t), t; T)
                 check_paths(t -> signal_level(model, t), t; T)
                 check_paths(t -> noise_level(model, t), t; T)
+            end
+            sched3 = CosineSchedule(T = 3.0)
+            for t in T.([0.0, 1.5, 3.0])
+                check_paths(t -> beta(sched3, t), t; T)
+                check_paths(t -> beta_integral(sched3, t), t; T)
             end
         end
     end
