@@ -1,7 +1,8 @@
 module Testing
 
 using Test
-using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients
+using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
+             n_steps, grid_time, noise_end, data_end
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -189,6 +190,46 @@ function test_diffusion_model_interface(model; t_range = (0.0, 1.0), rtol = 1e-6
             check_gradient(x -> sum(noise_level.(Ref(model), x)), x)
             check_gradient(x -> sum(drift_coefficient.(Ref(model), x)), x)
             check_gradient(x -> sum(diffusion_coefficient.(Ref(model), x)), x)
+        end
+    end
+    return nothing
+end
+
+
+"""
+    test_timer_interface(timer)
+
+Conformance test for a custom [`AbstractTimer`](@ref jdl.AbstractTimer) (D54):
+`n_steps` is a positive `Int`; `grid_time` agrees on both paths in both precisions with
+a traced step index; the grid is strictly decreasing over ``k = 1, \\dots, n + 1``;
+`noise_end` and `data_end` agree with the grid. Timers take integer steps, so there is
+no gradient check. Requires `using Reactant`.
+"""
+function test_timer_interface(timer)
+    n = n_steps(timer)
+    ks = unique([1, 2, (n + 1) ÷ 2 + 1, n, n + 1])
+    @testset "timer interface: $(nameof(typeof(timer)))" begin
+        @testset "n_steps is a positive Int" begin
+            @test n isa Int && n >= 1
+        end
+        @testset "both paths, both precisions, traced k" begin
+            for_each_precision() do T
+                for k in ks
+                    check_paths(k -> grid_time(timer, k, T), k; T)
+                end
+            end
+        end
+        @testset "strictly decreasing grid" begin
+            for T in (Float32, Float64)
+                τ = [grid_time(timer, k, T) for k in 1:n+1]
+                @test all(<(0), diff(τ))
+            end
+        end
+        @testset "endpoints agree with the grid" begin
+            for T in (Float32, Float64)
+                @test noise_end(timer, T) == grid_time(timer, 1, T)
+                @test data_end(timer, T) == grid_time(timer, n + 1, T)
+            end
         end
     end
     return nothing
