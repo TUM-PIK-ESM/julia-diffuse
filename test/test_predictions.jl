@@ -150,3 +150,38 @@ end
         end
     end
 end
+
+@testset "predict: conversions at the ends of the time axis" begin
+    μ, s = 0.7, 1.3
+    x = [-2.0 0.5; 1.0 3.0]
+    U, N, X, V = VelocityPrediction(), NoisePrediction(), X0Prediction(), VPrediction()
+    field = Dict(U => :velocity, N => :noise, X => :x0, V => :v)
+    # Only pairs whose result is mathematically determined at that time.
+    cases = (
+        (Flow(), 1.0, ((U, X), (U, N), (U, V), (X, U), (V, U))),
+        (Flow(), 0.0, ((U, X), (U, N), (N, U), (V, U))),
+        (EDM(),  0.0, ((U, X), (U, N), (N, U), (V, U))),
+    )
+    for (model, t, pairs) in cases
+        q = exact_quantities(model, x, t, μ, s)
+        for (source, target) in pairs
+            @testset "$(nameof(typeof(source))) → $(nameof(typeof(target))), $(nameof(typeof(model))), t = $t" begin
+                p = Predictor((x, t, c, θ) -> getfield(q, field[source]), source)
+                r = predict(target, p, model, x, t, nothing, nothing)
+                @test all(isfinite, r)
+                @test r ≈ getfield(q, field[target]) rtol = 1e-6 atol = 1e-8
+            end
+        end
+    end
+end
+
+@testset "predict: no NaN gradients from unused hub values (α = 0)" begin
+    using jdl.Testing: check_gradient
+    x = [0.3 -1.2; 0.8 0.1]
+    θ = [0.5 -0.3; 0.2 0.4]
+    for (source, target) in ((NoisePrediction(), ScorePrediction()), (ScorePrediction(), NoisePrediction()))
+        p = Predictor((x, t, c, θ) -> θ .* x, source)
+        check_gradient(θ -> sum(predict(target, p, Flow(), x, 1.0, nothing, θ)), θ)
+        check_gradient(x -> sum(predict(target, p, Flow(), x, 1.0, nothing, θ)), x)
+    end
+end

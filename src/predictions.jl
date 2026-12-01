@@ -194,6 +194,8 @@ For [`Flow`](@ref) this is the rectified-flow velocity ``\\mathbb{E}[\\varepsilo
 - Conversions divide by ``\\sigma_t`` and ``g^2`` (valid for ``\\sigma_t > 0``, ``g > 0``;
   not at the data end), and converting to the data also by ``\\alpha_t``.
 - Results have the number type of the inputs.
+- For [`Flow`](@ref) and [`EDM`](@ref), conversions use the closed forms
+  ``u = \\varepsilon - x_0`` and ``u = \\varepsilon``, valid on the whole time axis.
 
 # Arguments
 None.
@@ -333,3 +335,12 @@ end
 # t as the conversions see it: a scalar, or per-sample shaped (1, …, 1, n) to broadcast against x.
 conversion_time(t::Number, x) = t
 conversion_time(t::AbstractVector, x) = reshape(t, ntuple(_ -> 1, ndims(x) - 1)..., length(t))
+
+# Closed forms for models where the general route through f and g is singular at an end of
+# the time axis although the velocity is finite there (determined by the WP6 domain tests).
+# Flow: x = (1 − t) x₀ + t ε, u = ε − x₀.
+from_x0_noise(::VelocityPrediction, x0, noise, ::Flow, x, t) = @. noise - x0
+to_x0_noise(::VelocityPrediction, u, ::Flow, x, t) = ((@. x - t * u), (@. x + (1 - t) * u))
+# EDM: x = x₀ + t ε, u = ε.
+from_x0_noise(::VelocityPrediction, x0, noise, ::EDM, x, t) = noise
+to_x0_noise(::VelocityPrediction, u, ::EDM, x, t) = ((@. x - t * u), u)
