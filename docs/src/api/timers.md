@@ -20,4 +20,5 @@ data_end
 
 ```@docs
 VpTimer
+HeunTimer
 ```

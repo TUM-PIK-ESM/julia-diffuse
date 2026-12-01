@@ -102,3 +102,65 @@ function grid_time(timer::VpTimer, k, ::Type{T}) where {T}
     # Endpoints selected exactly, independent of evaluation order.
     return ifelse(k == 1, tf, ifelse(k == n + 1, eps, τ))
 end
+
+"""
+    HeunTimer(; n_steps, t_min, t_max, rho = 7)
+
+Time grid with power-law spacing (Karras et al., 2022): uniform in ``t^{1/\\rho}``, so steps
+are concentrated near the data end for ``\\rho > 1``.
+
+# Formula
+```math
+\\tau_k = \\Big( t_{\\max}^{1/\\rho} + \\frac{k - 1}{n}
+          \\big( t_{\\min}^{1/\\rho} - t_{\\max}^{1/\\rho} \\big) \\Big)^{\\rho},
+\\qquad k = 1, \\dots, n + 1 .
+```
+
+# Conventions
+- ``\\tau_1 = t_{\\max}`` (noise end) and ``\\tau_{n+1} = t_{\\min}`` (data end), both
+  exactly. Step ``k`` moves from ``\\tau_k`` to ``\\tau_{k+1}``.
+- A grid of *times*, usable with any model. For [`EDM`](@ref), time is the noise level,
+  so these are EDM's noise levels; the standard choice there is `t_min = 0.002`,
+  `t_max = 80`. For other models, `t_max` must lie within the model's time range.
+- ``\\rho = 1`` gives uniform spacing, like [`VpTimer`](@ref).
+- Results have the requested number type `T`; `k` may be traced.
+
+# Arguments
+- `n_steps`: number of steps ``n \\ge 1``.
+- `t_min`: data end ``t_{\\min} \\ge 0``.
+- `t_max`: noise end ``t_{\\max} > t_{\\min}``.
+- `rho`: spacing exponent ``\\rho > 0``. Default `7`.
+
+# Example
+```jldoctest
+julia> timer = HeunTimer(n_steps = 18, t_min = 0.002, t_max = 80.0);
+
+julia> grid_time(timer, 1, Float64), grid_time(timer, 19, Float64)
+(80.0, 0.002)
+```
+"""
+struct HeunTimer{R<:Real} <: AbstractTimer
+    n_steps::Int
+    t_min::R
+    t_max::R
+    rho::R
+    function HeunTimer(n_steps::Integer, t_min::R, t_max::R, rho::R) where {R<:Real}
+        n_steps >= 1 || throw(ArgumentError("n_steps must be at least 1, got $n_steps"))
+        0 <= t_min < t_max ||
+            throw(ArgumentError("need 0 ≤ t_min < t_max, got t_min = $t_min, t_max = $t_max"))
+        rho > 0 || throw(ArgumentError("rho must be positive, got $rho"))
+        return new{R}(n_steps, t_min, t_max, rho)
+    end
+end
+HeunTimer(; n_steps, t_min, t_max, rho = 7) = HeunTimer(n_steps, promote(t_min, t_max, rho)...)
+
+n_steps(timer::HeunTimer) = timer.n_steps
+
+function grid_time(timer::HeunTimer, k, ::Type{T}) where {T}
+    n = timer.n_steps
+    t_min, t_max, rho = T(timer.t_min), T(timer.t_max), T(timer.rho)
+    a, b = t_max^(1 / rho), t_min^(1 / rho)
+    τ = (a + (k - 1) * one(T) / n * (b - a))^rho
+    # Endpoints selected exactly: (t^(1/ρ))^ρ is not exactly t in floating point.
+    return ifelse(k == 1, t_max, ifelse(k == n + 1, t_min, τ))
+end
