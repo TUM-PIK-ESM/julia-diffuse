@@ -10,3 +10,39 @@ gaussian_score(x, α, σ, μ, s) = @. -(x - α * μ) / gaussian_var(α, σ, s)
 gaussian_x0_mean(x, α, σ, μ, s) = @. μ + (α * s^2 / gaussian_var(α, σ, s)) * (x - α * μ)
 
 gaussian_eps_mean(x, α, σ, μ, s) = @. (σ / gaussian_var(α, σ, s)) * (x - α * μ)
+
+# Gaussian mixture data x₀ ~ Σᵢ wᵢ N(μᵢ, sᵢ² I) in d dimensions, parameters in number type T.
+struct GaussianMixture{T}
+    weights::Vector{T}            # wᵢ, summing to 1
+    means::Vector{Vector{T}}      # μᵢ, each of length d
+    stds::Vector{T}               # sᵢ
+end
+
+# Exact score, E[x₀|x] and E[ε|x] for x of shape (d, n), noised as x = α x₀ + σ ε.
+# α, σ: scalars or arrays of shape (1, n). Responsibilities via log-sum-exp (finite far
+# from all components).
+function mixture_quantities(gm::GaussianMixture{T}, x, α, σ) where {T}
+    d = size(x, 1)
+    K = length(gm.weights)
+    V = [@. α^2 * gm.stds[i]^2 + σ^2 for i in 1:K]
+    diff = [x .- α .* gm.means[i] for i in 1:K]
+    logp = [@. log(gm.weights[i]) - d * log(2 * T(π) * V[i]) / 2 -
+           $(sum(abs2, diff[i]; dims = 1)) / (2 * V[i]) for i in 1:K]
+    m = reduce((a, b) -> max.(a, b), logp)
+    e = [exp.(logp[i] .- m) for i in 1:K]
+    total = reduce(+, e)
+    r = [e[i] ./ total for i in 1:K]                  # responsibilities, shape (1, n)
+    score = sum(r[i] .* (.-diff[i] ./ V[i]) for i in 1:K)
+    x0 = sum(r[i] .* (gm.means[i] .+ (α .* gm.stds[i]^2 ./ V[i]) .* diff[i]) for i in 1:K)
+    noise = sum(r[i] .* (σ ./ V[i]) .* diff[i] for i in 1:K)
+    return (score = score, x0 = x0, noise = noise)
+end
+
+# Log density of the noised mixture (independent check of the score), x of shape (d, n).
+function mixture_logpdf(gm::GaussianMixture, x, α, σ)
+    d = size(x, 1)
+    dens = sum(gm.weights[i] .* exp.(-sum(abs2, x .- α .* gm.means[i]; dims = 1) ./
+                                     (2 * (α^2 * gm.stds[i]^2 + σ^2))) ./
+               (2π * (α^2 * gm.stds[i]^2 + σ^2))^(d / 2) for i in eachindex(gm.weights))
+    return log.(dens)
+end
