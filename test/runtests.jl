@@ -27,5 +27,6 @@ const GROUP = get(ENV, "JDL_TEST_GROUP", "all")
         @testset "simulated devices" begin
             @test length(Reactant.devices()) >= 2
         end
+        include("test_sharding.jl")
     end
 end
