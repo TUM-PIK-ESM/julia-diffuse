@@ -144,3 +144,15 @@ struct EDM <: AbstractDiffusionModel end
 signal_level(::EDM, t) = one(t)
 noise_level(::EDM, t) = t
 sde_coefficients(::EDM, t) = (zero(t), sqrt(2t))
+
+# Scalar parts of sde_coefficients, for broadcasting (Reactant cannot hold arrays of tuples).
+drift_coefficient(model, t) = sde_coefficients(model, t)[1]
+diffusion_coefficient(model, t) = sde_coefficients(model, t)[2]
+
+# α, σ at a scalar time, or per sample for an array of times shaped (1, …, 1, n).
+levels(model, t::Number) = (signal_level(model, t), noise_level(model, t))
+levels(model, t::AbstractArray) = (signal_level.(Ref(model), t), noise_level.(Ref(model), t))
+
+# f, g at a scalar time, or per sample.
+coefficients(model, t::Number) = sde_coefficients(model, t)
+coefficients(model, t::AbstractArray) = (drift_coefficient.(Ref(model), t), diffusion_coefficient.(Ref(model), t))

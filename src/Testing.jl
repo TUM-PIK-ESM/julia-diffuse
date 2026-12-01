@@ -2,7 +2,7 @@ module Testing
 
 using Test
 using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
-             n_steps, grid_time, noise_end, data_end
+             n_steps, grid_time, noise_end, data_end, drift_coefficient, diffusion_coefficient
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -147,10 +147,6 @@ function test_schedule_interface(schedule; t_range = (0.0, 1.0), rtol = 1e-6)
     end
     return nothing
 end
-
-# Scalar parts of sde_coefficients, for broadcasting: Reactant cannot hold arrays of tuples.
-drift_coefficient(model, t) = sde_coefficients(model, t)[1]
-diffusion_coefficient(model, t) = sde_coefficients(model, t)[2]
 
 """
     test_diffusion_model_interface(model; t_range = (0.0, 1.0), rtol = 1e-6)
