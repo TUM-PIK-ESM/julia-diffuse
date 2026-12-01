@@ -150,4 +150,9 @@ end
         βs = [beta(sched, t) for t in range(0.0, 0.99; length = 100)]
         @test all(>(0), βs) && issorted(βs)
     end
+
+    @testset "σ increases with t" begin
+        σs = [noise_level(model, t) for t in range(0.0, 1.0; length = 101)]
+        @test issorted(σs) && allunique(σs)
+    end
 end
