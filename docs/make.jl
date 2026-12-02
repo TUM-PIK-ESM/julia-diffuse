@@ -14,6 +14,7 @@ makedocs(
         "Timers" => "api/timers.md",
         "Prediction types" => "api/predictions.md",
         "Training building blocks" => "api/training.md",
+        "Loops" => "api/loops.md",
     ],
     "Testing utilities" => "testing.md",
     ],

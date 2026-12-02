@@ -21,6 +21,7 @@ const GROUP = get(ENV, "JDL_TEST_GROUP", "all")
         include("test_timers.jl")
         include("test_predictions.jl")
         include("test_training.jl")
+        include("test_loops.jl")
     end
 
     if GROUP == "sharding"

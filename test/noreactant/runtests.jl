@@ -23,4 +23,8 @@ using jdl
     end
 
     @test forward_noise(Flow(), [1f0 1f0], [0f0 2f0], [0f0, 0.5f0]) == Float32[1 1.5]
+    @testset "run_steps works without Reactant (D2, D41)" begin
+        @test run_steps((s, k) -> s + k, 0f0, 4) === 10f0
+        @test run_steps((s, k) -> s + k, 0f0, 4; strategy = UnrolledLoop()) === 10f0
+    end
 end
