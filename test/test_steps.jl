@@ -211,3 +211,57 @@ end
         end
     end
 end
+
+# DPM++ 2S by D65's formula, with E[x₀|x] from the Gaussian reference.
+function expected_dpmpp2s(model, x, t, t_next)
+    T = eltype(x)
+    x0(y, s) = gaussian_x0_mean(y, signal_level(model, s), noise_level(model, s), T(MU_REF), T(S_REF))
+    λ(s) = log(signal_level(model, s)) - log(noise_level(model, s))   # other form than the library's
+    t_mid = (t + t_next) / 2
+    h = λ(t_next) - λ(t)
+    r = (λ(t_mid) - λ(t)) / h
+    u = noise_level(model, t_mid) / noise_level(model, t) .* x .-
+        signal_level(model, t_mid) * expm1(-r * h) .* x0(x, t)
+    D = (1 - 1 / (2r)) .* x0(x, t) .+ (1 / (2r)) .* x0(u, t_mid)
+    return noise_level(model, t_next) / noise_level(model, t) .* x .-
+           signal_level(model, t_next) * expm1(-h) .* D
+end
+
+@testset "Tier 1: DPMpp2sIntegrator (D65): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        for k in (1, 3, n_steps(timer))
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            st = IntegratorState(x, k, RecordedNoise(T[]))
+            r = integrator_step(DPMpp2sIntegrator(), model, timer, p, st, nothing, nothing)
+            @test r.position ≈ expected_dpmpp2s(model, x, τ, τ_next)
+            @test r.step == k + 1 && r.noise.cursor == 1
+            @test st.position == x && st.step == k
+            check_paths((x, k) -> integrator_step(DPMpp2sIntegrator(), model, timer, p,
+                             IntegratorState(x, k, RecordedNoise(T[])), nothing, nothing).position,
+                        x, k; T)
+        end
+
+        @testset "with churn inside the window" begin
+            ε = T[0.25 -1.5 0.75; 1.0 -0.5 2.0]
+            x̂, t̂ = expected_churn(model, timer, x, 3, ε; rate = 1)
+            r = integrator_step(DPMpp2sIntegrator(churn = StochasticChurn(rate = 1)), model, timer, p,
+                                IntegratorState(x, 3, RecordedNoise(vec(ε))), nothing, nothing)
+            @test r.position ≈ expected_dpmpp2s(model, x̂, t̂, grid_time(timer, 4, T))
+            @test r.noise.cursor == 1 + length(x)
+        end
+    end
+end
+
+@testset "DPMpp2s: 0 < r < 1 and h > 0 on every step without clamps (D65)" begin
+    for (model, timer) in TIER1_CASES, T in (Float32, Float64)
+        λ(s) = jdl.log_snr(model, s)
+        for k in 1:n_steps(timer)
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            h = λ(τ_next) - λ(τ)
+            r = (λ((τ + τ_next) / 2) - λ(τ)) / h
+            @test h > 0 && 0 < r < 1
+        end
+    end
+end

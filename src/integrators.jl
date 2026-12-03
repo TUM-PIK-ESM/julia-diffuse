@@ -322,3 +322,81 @@ function integrator_step(integrator::DDIMIntegrator, model, timer, predictor,
     x_next = signal_level(model, t_next) .* x0 .+ noise_level(model, t_next) .* ε
     return IntegratorState(x_next, state.step + 1, noise)
 end
+
+# Half log signal-to-noise ratio λ(t) = log(α_t / σ_t) (D65); strictly decreasing in t.
+log_snr(model, t) = log(signal_level(model, t) / noise_level(model, t))
+
+"""
+    DPMpp2sIntegrator(; churn = NoChurn())
+
+DPM-Solver++(2S): a second-order single-step solver for the probability-flow ODE in data
+prediction form, with its intermediate point at the midpoint in time (D65).
+
+# Formula
+With ``(\\hat x_k, \\hat t_k)`` the state after churn (without churn ``(x_k, \\tau_k)``),
+``\\lambda(t) = \\log(\\alpha_t/\\sigma_t)``, ``\\hat\\alpha, \\hat\\sigma`` at ``\\hat t_k``, and
+``\\hat x_0(x, t)`` the predicted clean sample:
+```math
+t_m = \\tfrac12(\\hat t_k + \\tau_{k+1}), \\quad h = \\lambda(\\tau_{k+1}) - \\lambda(\\hat t_k), \\quad
+r = \\frac{\\lambda(t_m) - \\lambda(\\hat t_k)}{h},
+```
+```math
+u = \\frac{\\sigma_m}{\\hat\\sigma}\\hat x_k - \\alpha_m\\,\\mathrm{expm1}(-r h)\\,\\hat x_0(\\hat x_k, \\hat t_k), \\qquad
+D = \\Big(1 - \\frac{1}{2r}\\Big)\\hat x_0(\\hat x_k, \\hat t_k) + \\frac{1}{2r}\\,\\hat x_0(u, t_m),
+```
+```math
+x_{k+1} = \\frac{\\sigma(\\tau_{k+1})}{\\hat\\sigma}\\hat x_k - \\alpha(\\tau_{k+1})\\,\\mathrm{expm1}(-h)\\,D .
+```
+
+# Conventions
+- Step ``k = `` `state.step` moves from ``\\tau_k`` to ``\\tau_{k+1}`` (D46, D69); the
+  returned state has counter ``k + 1``.
+- Two network evaluations per step, each requesting `X0Prediction()`, obtained through the
+  conversion hub (D55, D65).
+- Midpoint in time, as Diffuse; second order for any ``r \\in (0, 1)``. No clamps of
+  ``h`` or ``r`` (D45): with strictly decreasing grid times and ``\\lambda`` strictly
+  decreasing in ``t``, ``h > 0`` and ``0 < r < 1`` hold exactly. No dynamic thresholding.
+- ``\\lambda`` is infinite where ``\\alpha = 0`` or ``\\sigma = 0``: the timer's safe range must
+  keep both positive at every grid time (e.g. `Flow` strictly inside ``(0, 1)``).
+- Number type of `state.position` throughout (D5f, D69). Expected order 2.
+- Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
+
+# Arguments
+- `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> zero(x), X0Prediction());
+
+julia> timer = VpTimer(n_steps = 2, eps = 0.25, tf = 0.75);
+
+julia> s = integrator_step(DPMpp2sIntegrator(), Flow(), timer, p,
+                           IntegratorState([0.5 1.0], 1, RecordedNoise(Float64[])), nothing, nothing);
+
+julia> s.position
+1×2 Matrix{Float64}:
+ 0.333333  0.666667
+```
+"""
+struct DPMpp2sIntegrator{C<:AbstractChurn} <: AbstractIntegrator
+    churn::C
+end
+DPMpp2sIntegrator(; churn::AbstractChurn = NoChurn()) = DPMpp2sIntegrator(churn)
+
+function integrator_step(integrator::DPMpp2sIntegrator, model, timer, predictor,
+                         state::IntegratorState, c, θ)
+    T = number_type(state.position)
+    x̂, t̂, noise = churn_step(integrator.churn, model, timer, state, T)
+    t_next = grid_time(timer, state.step + 1, T)
+    t_mid = (t̂ + t_next) / 2
+    λ̂, λ_mid, λ_next = log_snr(model, t̂), log_snr(model, t_mid), log_snr(model, t_next)
+    h = λ_next - λ̂
+    r = (λ_mid - λ̂) / h
+    σ̂ = noise_level(model, t̂)
+    x0 = predict(X0Prediction(), predictor, model, x̂, t̂, c, θ)
+    u = (noise_level(model, t_mid) / σ̂) .* x̂ .- (signal_level(model, t_mid) * expm1(-r * h)) .* x0
+    x0_mid = predict(X0Prediction(), predictor, model, u, t_mid, c, θ)
+    D = (1 - 1 / (2r)) .* x0 .+ (1 / (2r)) .* x0_mid
+    x_next = (noise_level(model, t_next) / σ̂) .* x̂ .- (signal_level(model, t_next) * expm1(-h)) .* D
+    return IntegratorState(x_next, state.step + 1, noise)
+end

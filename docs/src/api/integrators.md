@@ -9,4 +9,5 @@ StochasticChurn
 EulerIntegrator
 HeunIntegrator
 DDIMIntegrator
+DPMpp2sIntegrator
 ```
