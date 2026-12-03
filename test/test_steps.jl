@@ -148,3 +148,66 @@ end
         end
     end
 end
+
+# DDIM by D64's formula, from the Gaussian reference's E[x₀|x] and E[ε|x] at (x, t).
+function expected_ddim(model, x, t, t_next)
+    T = eltype(x)
+    α, σ = signal_level(model, t), noise_level(model, t)
+    x0 = gaussian_x0_mean(x, α, σ, T(MU_REF), T(S_REF))
+    ε = gaussian_eps_mean(x, α, σ, T(MU_REF), T(S_REF))
+    return signal_level(model, t_next) .* x0 .+ noise_level(model, t_next) .* ε
+end
+
+# Network returning the exact Salimans–Ho v = α E[ε|x] − σ E[x₀|x] for Gaussian data (D35).
+function exact_v_net(model)
+    return function (x, t, c, θ)
+        T = number_type(x)
+        tt = reshape(t, 1, :)
+        α, σ = signal_level.(Ref(model), tt), noise_level.(Ref(model), tt)
+        return α .* gaussian_eps_mean(x, α, σ, T(MU_REF), T(S_REF)) .-
+               σ .* gaussian_x0_mean(x, α, σ, T(MU_REF), T(S_REF))
+    end
+end
+
+@testset "Tier 1: DDIMIntegrator (D64): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        for k in (1, 3, n_steps(timer))
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            st = IntegratorState(x, k, RecordedNoise(T[]))
+            r = integrator_step(DDIMIntegrator(), model, timer, p, st, nothing, nothing)
+            @test r.position ≈ expected_ddim(model, x, τ, τ_next)
+            @test r.step == k + 1 && r.noise.cursor == 1
+            @test st.position == x && st.step == k
+            check_paths((x, k) -> integrator_step(DDIMIntegrator(), model, timer, p,
+                             IntegratorState(x, k, RecordedNoise(T[])), nothing, nothing).position,
+                        x, k; T)
+        end
+
+        @testset "with churn inside the window" begin
+            ε = T[0.25 -1.5 0.75; 1.0 -0.5 2.0]
+            x̂, t̂ = expected_churn(model, timer, x, 3, ε; rate = 1)
+            r = integrator_step(DDIMIntegrator(churn = StochasticChurn(rate = 1)), model, timer, p,
+                                IntegratorState(x, 3, RecordedNoise(vec(ε))), nothing, nothing)
+            @test r.position ≈ expected_ddim(model, x̂, t̂, grid_time(timer, 4, T))
+            @test r.noise.cursor == 1 + length(x)
+        end
+    end
+end
+
+@testset "DDIM with a v-network: valid at both ends of the time axis (D64, D35)" begin
+    # Flow on the full axis: alpha = 0 at t = 1 (first step), sigma = 0 at t = 0 (last step).
+    model, timer = Flow(), VpTimer(n_steps = 4, eps = 0.0, tf = 1.0)
+    p = Predictor(exact_v_net(model), VPrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        for k in (1, n_steps(timer))
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            r = integrator_step(DDIMIntegrator(), model, timer, p,
+                                IntegratorState(x, k, RecordedNoise(T[])), nothing, nothing)
+            @test all(isfinite, r.position)
+            @test r.position ≈ expected_ddim(model, x, τ, τ_next)
+        end
+    end
+end

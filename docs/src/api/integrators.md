@@ -8,4 +8,5 @@ NoChurn
 StochasticChurn
 EulerIntegrator
 HeunIntegrator
+DDIMIntegrator
 ```

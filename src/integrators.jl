@@ -267,3 +267,58 @@ function integrator_step(integrator::HeunIntegrator, model, timer, predictor,
     u₂ = predict(VelocityPrediction(), predictor, model, x̃, t_next, c, θ)
     return IntegratorState(x̂ .+ (u₁ .+ u₂) .* (Δ / 2), state.step + 1, noise)
 end
+
+"""
+    DDIMIntegrator(; churn = NoChurn())
+
+The deterministic DDIM step: predict the clean sample and the noise once, then re-noise
+them to the next time (D64).
+
+# Formula
+With ``(\\hat x_k, \\hat t_k)`` the state after churn (without churn ``(x_k, \\tau_k)``) and
+``(\\hat x_0, \\hat\\varepsilon)`` predicted at ``(\\hat x_k, \\hat t_k)`` from one network evaluation:
+```math
+x_{k+1} = \\alpha(\\tau_{k+1})\\,\\hat x_0 + \\sigma(\\tau_{k+1})\\,\\hat\\varepsilon .
+```
+
+# Conventions
+- Step ``k = `` `state.step` moves from ``\\tau_k`` to ``\\tau_{k+1}`` (D46, D69); the
+  returned state has counter ``k + 1``.
+- One network evaluation per step, requesting `(X0Prediction(), NoisePrediction())`
+  together (D69). The pair is obtained through the conversion hub using only the divisions
+  the network's own output type needs (D55, D64): none for a `VPrediction` network, so the
+  step is valid on the whole time axis there; ``1/\\alpha`` for a `NoisePrediction` network.
+- Number type of `state.position` throughout (D5f, D69). Expected order 1.
+- Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
+
+# Arguments
+- `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> zero(x), NoisePrediction());
+
+julia> timer = VpTimer(n_steps = 2, eps = 0.0, tf = 0.5);
+
+julia> s = integrator_step(DDIMIntegrator(), Flow(), timer, p,
+                           IntegratorState([0.5 1.0], 1, RecordedNoise(Float64[])), nothing, nothing);
+
+julia> s.position
+1×2 Matrix{Float64}:
+ 0.75  1.5
+```
+"""
+struct DDIMIntegrator{C<:AbstractChurn} <: AbstractIntegrator
+    churn::C
+end
+DDIMIntegrator(; churn::AbstractChurn = NoChurn()) = DDIMIntegrator(churn)
+
+function integrator_step(integrator::DDIMIntegrator, model, timer, predictor,
+                         state::IntegratorState, c, θ)
+    T = number_type(state.position)
+    x̂, t̂, noise = churn_step(integrator.churn, model, timer, state, T)
+    t_next = grid_time(timer, state.step + 1, T)
+    x0, ε = predict((X0Prediction(), NoisePrediction()), predictor, model, x̂, t̂, c, θ)
+    x_next = signal_level(model, t_next) .* x0 .+ noise_level(model, t_next) .* ε
+    return IntegratorState(x_next, state.step + 1, noise)
+end
