@@ -91,6 +91,78 @@ churn_step(::NoChurn, model, timer, state, ::Type{T}) where {T} =
     (state.position, grid_time(timer, state.step, T), state.noise)
 
 """
+    StochasticChurn(; rate, t_min = 0, t_max = Inf, noise_inflation = 1)
+
+Stochastic churn: before a deterministic step, move the state forward in time and add
+the matching amount of fresh noise (D62, EDM's churn in time units).
+
+# Formula
+For step ``k`` at ``t = \\tau_k`` with ``n`` steps:
+```math
+\\gamma = \\begin{cases} \\min(\\text{rate}/n,\\ \\sqrt 2 - 1) & t_{\\min} \\le t \\le t_{\\max} \\\\ 0 & \\text{otherwise} \\end{cases},
+\\qquad \\hat t = \\min\\big(t (1 + \\gamma),\\ \\tau_1\\big),
+```
+```math
+\\hat x = r\\,x + \\text{noise\\_inflation}\\cdot\\sqrt{\\hat\\sigma^2 - (r\\,\\sigma)^2}\\;\\varepsilon,
+\\qquad r = \\hat\\alpha / \\alpha,
+```
+with ``\\alpha, \\sigma`` at ``t``, ``\\hat\\alpha, \\hat\\sigma`` at ``\\hat t``, ``\\tau_1`` the timer's
+noise end (`noise_end`, D54) and ``\\varepsilon`` one standard normal draw of the sample's shape.
+
+# Conventions
+- Every step draws exactly one Gaussian array of the sample's shape, also outside the
+  window, where it is multiplied by zero, so recordings have a predictable size (D62, D68).
+- Exact (D45): no clamp. Where ``\\hat t = t`` (outside the window, or at the cap) the
+  step is an exact no-op, also for gradients.
+- Churn evaluates ``\\alpha`` at ``\\hat t``: the timer's safe range must keep ``\\alpha > 0``
+  there (e.g. `Flow` near ``t = 1``).
+- For `EDM` (``\\sigma = t``) this is EDM's noise-level churn; for other models, time is
+  scaled (D46, D62).
+
+# Arguments
+- `rate`: churn strength ``\\ge 0`` (EDM's ``S_\\text{churn}``).
+- `t_min`, `t_max`: the time window where churn is active (default: everywhere).
+- `noise_inflation`: factor on the added noise ``\\ge 0`` (EDM's ``S_\\text{noise}``).
+
+# Example
+```jldoctest
+julia> EulerIntegrator(churn = StochasticChurn(rate = 40)).churn.rate
+40.0
+```
+```
+"""
+struct StochasticChurn{R<:Real} <: AbstractChurn
+    rate::R
+    t_min::R
+    t_max::R
+    noise_inflation::R
+    function StochasticChurn(rate::R, t_min::R, t_max::R, noise_inflation::R) where {R<:Real}
+        rate >= 0 || throw(ArgumentError("rate must be >= 0, got $rate"))
+        t_min <= t_max || throw(ArgumentError("t_min must be <= t_max, got $t_min > $t_max"))
+        noise_inflation >= 0 || throw(ArgumentError("noise_inflation must be >= 0, got $noise_inflation"))
+        return new{R}(rate, t_min, t_max, noise_inflation)
+    end
+end
+StochasticChurn(; rate, t_min = 0, t_max = Inf, noise_inflation = 1) =
+    StochasticChurn(promote(float(rate), t_min, t_max, noise_inflation)...)
+
+function churn_step(churn::StochasticChurn, model, timer, state, ::Type{T}) where {T}
+    x, t = state.position, grid_time(timer, state.step, T)
+    in_window = ifelse(t >= T(churn.t_min), t <= T(churn.t_max), false)
+    γ = ifelse(in_window, min(T(churn.rate) / n_steps(timer), sqrt(T(2)) - 1), zero(T))
+    t̂ = min(t * (1 + γ), noise_end(timer, T))
+    r = signal_level(model, t̂) / signal_level(model, t)
+    σ, σ̂ = noise_level(model, t), noise_level(model, t̂)
+    ε, noise = draw(state.noise, GaussianDraw(), T, size(x))
+    # Exactly zero when t̂ = t (then r = 1 exactly). The square root is taken of 1 there, so
+    # the zero amplitude also has a zero gradient (sqrt has an infinite slope at 0).
+    churned = t̂ > t
+    variance = (σ̂ - r * σ) * (σ̂ + r * σ)
+    amplitude = ifelse(churned, sqrt(ifelse(churned, variance, one(T))), zero(T))
+    return r .* x .+ (T(churn.noise_inflation) * amplitude) .* ε, t̂, noise
+end
+    
+"""
     EulerIntegrator(; churn = NoChurn())
 
 Euler's method for the probability-flow ODE (D63).
@@ -110,7 +182,7 @@ x_{k+1} = \\hat x_k + u(\\hat x_k, \\hat t_k)\\,(\\tau_{k+1} - \\hat t_k).
 - Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
 
 # Arguments
-- `churn`: `NoChurn()` (default).
+- `churn`: `NoChurn()` (default) or `StochasticChurn`.
 
 # Example
 ```jldoctest

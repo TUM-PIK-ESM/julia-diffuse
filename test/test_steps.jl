@@ -47,3 +47,68 @@ end
         end
     end
 end
+
+# Churn by D62's formula, from the test side.
+function expected_churn(model, timer, x, k, ε; rate, t_min = 0, t_max = Inf, inflation = 1)
+    T = eltype(x)
+    t = grid_time(timer, k, T)
+    γ = (t_min <= t <= t_max) ? min(T(rate) / n_steps(timer), sqrt(T(2)) - 1) : zero(T)
+    t̂ = min(t * (1 + γ), noise_end(timer, T))
+    r = signal_level(model, t̂) / signal_level(model, t)
+    amp = sqrt(max(noise_level(model, t̂)^2 - (r * noise_level(model, t))^2, zero(T)))
+    return r .* x .+ T(inflation) * amp .* ε, t̂
+end
+
+@testset "Tier 1: StochasticChurn with EulerIntegrator (D62): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        ε = T[0.25 -1.5 0.75; 1.0 -0.5 2.0]
+        rec = RecordedNoise(vec(ε))
+        step(integ, x, k) = integrator_step(integ, model, timer, p, IntegratorState(x, k, rec), nothing, nothing)
+        k = 3                                                   # middle step
+
+        @testset "inside the window" begin
+            churned = EulerIntegrator(churn = StochasticChurn(rate = 1, noise_inflation = 1.003))
+            x̂, t̂ = expected_churn(model, timer, x, k, ε; rate = 1, inflation = 1.003)
+            τ_next = grid_time(timer, k + 1, T)
+            r = step(churned, x, k)
+            @test t̂ > grid_time(timer, k, T)                    # churn is active here
+            @test r.position ≈ x̂ .+ exact_velocity(model, x̂, t̂) .* (τ_next - t̂)
+            @test r.noise.cursor == 1 + length(x)              # one draw of the sample's shape
+            check_paths((x, k) -> step(churned, x, k).position, x, k; T)
+        end
+
+        @testset "outside the window: exact no-op" begin
+            outside = EulerIntegrator(churn = StochasticChurn(rate = 1, t_min = 0, t_max = 0))
+            r = step(outside, x, k)
+            @test r.position == step(EulerIntegrator(), x, k).position   # bit for bit
+            @test r.noise.cursor == 1 + length(x)              # still one draw (D62)
+        end
+
+        @testset "capped at the noise end: exact no-op at the first step" begin
+            capped = EulerIntegrator(churn = StochasticChurn(rate = 100))
+            r = step(capped, x, 1)                              # t = noise_end, so t̂ = t
+            @test r.position == step(EulerIntegrator(), x, 1).position
+            @test r.noise.cursor == 1 + length(x)
+        end
+    end
+end
+
+@testset "churn outside its window is a no-op for gradients (D62)" begin
+    using jdl.Testing: check_gradient
+    model, timer = TIER1_CASES[1]
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    # Position (6 values) and recording (6 values) packed into one active vector: a constant
+    # recording next to an active position makes Enzyme reject the mixed state
+    # (EnzymeRuntimeActivityError), as in M1's prediction conformance test.
+    f(integ) = z -> sum(integrator_step(integ, model, timer, p,
+                        IntegratorState(reshape(z[1:6], 2, 3), 3, RecordedNoise(z[7:12])),
+                        nothing, nothing).position)
+    z = [0.3, 0.2, -0.7, 0.5, 1.1, -0.4, 0.25, 1.0, -1.5, -0.5, 0.75, 2.0]
+    g_churn = check_gradient(f(EulerIntegrator(churn = StochasticChurn(rate = 1, t_max = 0))), z)
+    g_plain = check_gradient(f(EulerIntegrator()), z)
+    @test all(isfinite, g_churn)
+    @test g_churn == g_plain               # same gradient with respect to the position
+    @test all(iszero, g_churn[7:12])       # and exactly zero with respect to the unused noise
+end

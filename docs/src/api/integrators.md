@@ -5,5 +5,6 @@ AbstractIntegrator
 integrator_step
 IntegratorState
 NoChurn
+StochasticChurn
 EulerIntegrator
 ```

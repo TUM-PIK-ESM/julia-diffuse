@@ -10,7 +10,8 @@ export AbstractDiffusionModel, AbstractSchedule, signal_level, noise_level,
        AbstractLoopStrategy, TracedLoop, UnrolledLoop, run_steps,
        AbstractNoiseSource, AbstractDrawDistribution, GaussianDraw, UniformDraw, draw,
        copy_state, trace_state, RNGNoise, RecordedNoise,
-       AbstractIntegrator, IntegratorState, integrator_step, NoChurn, EulerIntegrator
+       AbstractIntegrator, IntegratorState, integrator_step, NoChurn, EulerIntegrator,
+       StochasticChurn
 
 include("schedules.jl")
 include("models.jl")
