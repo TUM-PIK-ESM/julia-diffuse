@@ -73,6 +73,10 @@ jdl.integrator_step(::StuckCounterIntegrator, model, timer, predictor, s, c, θ)
 
     test_integrator_interface(EulerIntegrator())
 
+    test_integrator_interface(EulerIntegrator(churn = StochasticChurn(rate = 1)))
+    test_integrator_interface(HeunIntegrator())
+    test_integrator_interface(HeunIntegrator(churn = StochasticChurn(rate = 1)))
+
 end
 
 @testset "conformance: broken components are caught" begin

@@ -7,4 +7,5 @@ IntegratorState
 NoChurn
 StochasticChurn
 EulerIntegrator
+HeunIntegrator
 ```

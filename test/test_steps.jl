@@ -112,3 +112,39 @@ end
     @test g_churn == g_plain               # same gradient with respect to the position
     @test all(iszero, g_churn[7:12])       # and exactly zero with respect to the unused noise
 end
+
+@testset "Tier 1: HeunIntegrator (D63): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        for k in (1, 3, n_steps(timer))                       # including the last step
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            Δ = τ_next - τ
+            u₁ = exact_velocity(model, x, τ)
+            u₂ = exact_velocity(model, x .+ u₁ .* Δ, τ_next)
+            expected = x .+ (u₁ .+ u₂) .* (Δ / 2)
+            st = IntegratorState(x, k, RecordedNoise(T[]))
+            r = integrator_step(HeunIntegrator(), model, timer, p, st, nothing, nothing)
+            @test r.position ≈ expected
+            @test r.step == k + 1 && r.noise.cursor == 1
+            @test st.position == x && st.step == k
+            check_paths((x, k) -> integrator_step(HeunIntegrator(), model, timer, p,
+                             IntegratorState(x, k, RecordedNoise(T[])), nothing, nothing).position,
+                        x, k; T)
+        end
+
+        @testset "with churn inside the window" begin
+            ε = T[0.25 -1.5 0.75; 1.0 -0.5 2.0]
+            k = 3
+            x̂, t̂ = expected_churn(model, timer, x, k, ε; rate = 1)
+            τ_next = grid_time(timer, k + 1, T)
+            Δ = τ_next - t̂
+            u₁ = exact_velocity(model, x̂, t̂)
+            u₂ = exact_velocity(model, x̂ .+ u₁ .* Δ, τ_next)
+            r = integrator_step(HeunIntegrator(churn = StochasticChurn(rate = 1)), model, timer, p,
+                                IntegratorState(x, k, RecordedNoise(vec(ε))), nothing, nothing)
+            @test r.position ≈ x̂ .+ (u₁ .+ u₂) .* (Δ / 2)
+            @test r.noise.cursor == 1 + length(x)
+        end
+    end
+end

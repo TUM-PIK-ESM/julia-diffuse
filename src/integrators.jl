@@ -210,3 +210,60 @@ function integrator_step(integrator::EulerIntegrator, model, timer, predictor,
     u = predict(VelocityPrediction(), predictor, model, x̂, t̂, c, θ)
     return IntegratorState(x̂ .+ u .* (t_next - t̂), state.step + 1, noise)
 end
+
+"""
+    HeunIntegrator(; churn = NoChurn())
+
+Heun's method (explicit trapezoidal rule) for the probability-flow ODE (D63).
+
+# Formula
+With ``(\\hat x_k, \\hat t_k)`` the state after churn (without churn ``(x_k, \\tau_k)``),
+``\\Delta = \\tau_{k+1} - \\hat t_k`` and ``u`` the probability-flow velocity
+([`VelocityPrediction`](@ref), D48):
+```math
+\\tilde x = \\hat x_k + u_1 \\Delta, \\quad u_1 = u(\\hat x_k, \\hat t_k), \\qquad
+x_{k+1} = \\hat x_k + \\tfrac12 \\big(u_1 + u(\\tilde x, \\tau_{k+1})\\big)\\,\\Delta.
+```
+
+# Conventions
+- Step ``k = `` `state.step` moves from ``\\tau_k`` to ``\\tau_{k+1}`` (D46, D69); the
+  returned state has counter ``k + 1``.
+- Two network evaluations per step, both requesting `VelocityPrediction()`.
+- The correction is applied on every step, including the last: the grid never reaches
+  ``t = 0`` (D46), so the last step evaluates the velocity at the timer's data-end time
+  ``\\tau_{n+1}``, which must lie in the model's valid range (D63).
+- Number type of `state.position` throughout (D5f, D69). Expected order 2.
+- Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
+
+# Arguments
+- `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> one.(x), VelocityPrediction());
+
+julia> timer = VpTimer(n_steps = 4, eps = 0.0, tf = 1.0);
+
+julia> s = integrator_step(HeunIntegrator(), Flow(), timer, p,
+                           IntegratorState([1.0 2.0], 1, RecordedNoise(Float64[])), nothing, nothing);
+
+julia> s.position, s.step
+([0.75 1.75], 2)
+```
+"""
+struct HeunIntegrator{C<:AbstractChurn} <: AbstractIntegrator
+    churn::C
+end
+HeunIntegrator(; churn::AbstractChurn = NoChurn()) = HeunIntegrator(churn)
+
+function integrator_step(integrator::HeunIntegrator, model, timer, predictor,
+                         state::IntegratorState, c, θ)
+    T = number_type(state.position)
+    x̂, t̂, noise = churn_step(integrator.churn, model, timer, state, T)
+    t_next = grid_time(timer, state.step + 1, T)
+    Δ = t_next - t̂
+    u₁ = predict(VelocityPrediction(), predictor, model, x̂, t̂, c, θ)
+    x̃ = x̂ .+ u₁ .* Δ
+    u₂ = predict(VelocityPrediction(), predictor, model, x̃, t_next, c, θ)
+    return IntegratorState(x̂ .+ (u₁ .+ u₂) .* (Δ / 2), state.step + 1, noise)
+end
