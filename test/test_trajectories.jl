@@ -135,3 +135,59 @@ end
         end
     end
 end
+
+const CHURNED = (EulerIntegrator, HeunIntegrator, DDIMIntegrator, DPMpp2sIntegrator)
+
+# Final state of an n-step churned trajectory, driven by the recording.
+function churned_run(I, churn, model, timer, x, recording)
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    integrator = I(churn = churn)
+    step = (s, k) -> integrator_step(integrator, model, timer, p, s, nothing, nothing)
+    return run_steps(step, IntegratorState(x, 1, RecordedNoise(recording)), n_steps(timer))
+end
+
+@testset "a churn move preserves the noised marginal (D62, D9a): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    # x_t ~ N(α μ, V_t) by forward noising; with noise_inflation = 1 churn is the forward
+    # kernel from t to t̂, so x̂ ~ N(α̂ μ, V_t̂) exactly. Own random numbers, 200 000 samples;
+    # tolerances: 5 standard errors of the sample mean and variance.
+    P, k, T = 200_000, 3, Float64
+    rng = Xoshiro(11)
+    t = grid_time(timer, k, T)
+    α, σ = signal_level(model, t), noise_level(model, t)
+    xt = α .* (MU_REF .+ S_REF .* randn(rng, 1, P)) .+ σ .* randn(rng, 1, P)
+    x̂, t̂, _ = jdl.churn_step(StochasticChurn(rate = 1), model, timer,
+                              IntegratorState(xt, k, RNGNoise(Xoshiro(12))), T)
+    @test t̂ > t                                                # churn is active
+    V̂ = gaussian_var(signal_level(model, t̂), noise_level(model, t̂), S_REF)
+    m = sum(x̂) / P
+    v = sum(abs2, x̂ .- m) / (P - 1)
+    @test abs(m - signal_level(model, t̂) * MU_REF) < 5 * sqrt(V̂ / P)
+    @test abs(v - V̂) < 5 * V̂ * sqrt(2 / P)
+end
+
+@testset "churned trajectories (D62): $(nameof(I)), $(nameof(typeof(model)))" for (model, make_timer) in TIER2_CASES, I in CHURNED
+    n = 8
+    timer = make_timer(n)
+    x = [0.3 -0.7 1.1; 0.2 0.5 -0.4]
+    v = randn(Xoshiro(13), n * length(x))
+    deterministic = trajectory(I(), model, timer, x)
+
+    r = churned_run(I, StochasticChurn(rate = 1), model, timer, x, v)
+    @test r.noise.cursor == 1 + n * length(x)                 # exactly one draw per step
+    @test r.step == n + 1
+
+    inactive = churned_run(I, StochasticChurn(rate = 1, t_min = 0, t_max = 0), model, timer, x, v)
+    @test inactive.position == deterministic                  # bit for bit
+
+    # As rate → 0 the churned trajectory tends to the deterministic one (and so, by Tier 2,
+    # to the exact probability-flow solution); the noise amplitude scales like √rate.
+    diffs = map((1.0, 1e-2, 1e-4)) do rate
+        maximum(abs, churned_run(I, StochasticChurn(rate = rate), model, timer, x, v).position .- deterministic)
+    end
+    @test diffs[2] < diffs[1] / 2 && diffs[3] < diffs[2] / 2
+
+    for_each_precision() do T                                  # exact replay across paths
+        check_paths((x, v) -> churned_run(I, StochasticChurn(rate = 1), model, timer, x, v).position,
+                    T.(x), T.(v); T)
+    end
+end
