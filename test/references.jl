@@ -46,3 +46,9 @@ function mixture_logpdf(gm::GaussianMixture, x, α, σ)
                (2π * (α^2 * gm.stds[i]^2 + σ^2))^(d / 2) for i in eachindex(gm.weights))
     return log.(dens)
 end
+
+# Exact probability-flow ODE solution for Gaussian data N(μ, s² I): maps x at a time with
+# levels (α′, σ′) to the time with levels (α, σ), for any two times (D48, WP5):
+#   x_t − α_t μ = √(V_t / V_t′) (x_t′ − α_t′ μ),  V = α² s² + σ².
+gaussian_flow(x, α′, σ′, α, σ, μ, s) =
+    @. α * μ + sqrt(gaussian_var(α, σ, s) / gaussian_var(α′, σ′, s)) * (x - α′ * μ)

@@ -100,3 +100,30 @@ end
         @test eltype(q.score) == eltype(q.x0) == eltype(q.noise) == Float32
     end
 end
+
+@testset "exact probability-flow solution for Gaussian data" begin
+    μ, s = 0.5, 0.8
+    x = [0.3 -0.7 1.1; 0.2 0.5 -0.4]
+    lv(model, t) = (signal_level(model, t), noise_level(model, t))
+    for (model, t₀, t₁) in ((SDE(LinearSchedule(b_min = 0.1, b_max = 20.0)), 0.9, 0.2),
+                            (SDE(CosineSchedule()), 0.9, 0.2),
+                            (Flow(), 0.9, 0.2), (EDM(), 30.0, 0.5))
+        flow(x, a, b) = gaussian_flow(x, lv(model, a)..., lv(model, b)..., μ, s)
+
+        # Identity at equal times, and composition t₀ → t_m → t₁ equals t₀ → t₁.
+        @test flow(x, t₀, t₀) ≈ x
+        t_m = (t₀ + t₁) / 2
+        @test flow(flow(x, t₀, t_m), t_m, t₁) ≈ flow(x, t₀, t₁)
+
+        # It solves the ODE: d/dt of the solution equals D48's velocity f x − g²/2 · score,
+        # by central finite differences in t (an independent identity).
+        for t in (t₁, t_m)
+            y = flow(x, t₀, t)
+            h = 1e-6 * max(1, t)
+            dy = (flow(x, t₀, t + h) .- flow(x, t₀, t - h)) ./ (2h)
+            f, g = sde_coefficients(model, t)
+            velocity = f .* y .- g^2 / 2 .* gaussian_score(y, lv(model, t)..., μ, s)
+            @test dy ≈ velocity rtol = 1e-6
+        end
+    end
+end
