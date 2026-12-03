@@ -75,3 +75,63 @@ end
         end
     end
 end
+
+using Random: Xoshiro
+
+# Tier 3 cases: uniform time grids, so the grid with n·m steps contains the grid with n
+# steps and coarse Brownian increments are exact sums of fine ones. Intervals away from
+# the data end, as for the Tier 2 orders.
+const TIER3_CASES = (
+    (SDE(LinearSchedule(b_min = 0.1, b_max = 20.0)), n -> VpTimer(n_steps = n, eps = 0.05, tf = 1.0)),
+    (SDE(CosineSchedule()), n -> VpTimer(n_steps = n, eps = 0.05, tf = 0.95)),
+    (Flow(), n -> VpTimer(n_steps = n, eps = 0.05, tf = 0.9)),
+    (EDM(), n -> VpTimer(n_steps = n, eps = 0.1, tf = 5.0)),
+)
+
+# Final position of an n-step Euler–Maruyama trajectory, driven by the recording.
+function em_trajectory(model, timer, x, recording)
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    step = (s, k) -> integrator_step(EulerMaruyamaIntegrator(), model, timer, p, s, nothing, nothing)
+    return run_steps(step, IntegratorState(x, 1, RecordedNoise(recording)), n_steps(timer)).position
+end
+
+# Coarse draws with the same Brownian path: each coarse step of n spans m = n_fine/n fine
+# steps of equal length, so its increment is Σ √Δ_fine ξᵢ = √Δ_coarse · (Σ ξᵢ)/√m.
+# Draws are stored step by step, P values per step.
+function coarsen(ξ_fine, P, n_fine, n)
+    m = n_fine ÷ n
+    return vec(sum(reshape(ξ_fine, P, m, n); dims = 2)) ./ sqrt(m)
+end
+
+@testset "Tier 3: strong convergence of Euler–Maruyama (D66)" begin
+    # Float64; P independent paths (one per particle); reference: the same scheme with
+    # 2048 steps on the same Brownian paths. Strong error: mean over paths of |x_n - x_ref|.
+    P, n_ref, ns = 1000, 2048, (16, 32, 64, 128)
+    ξ_ref = randn(Xoshiro(7), P * n_ref)
+    x0 = 0.5 .+ randn(Xoshiro(8), 1, P)
+    for (model, make_timer) in TIER3_CASES
+        name = nameof(typeof(model))
+        reference = em_trajectory(model, make_timer(n_ref), x0, ξ_ref)
+        errors = map(ns) do n
+            x = em_trajectory(model, make_timer(n), x0, coarsen(ξ_ref, P, n_ref, n))
+            sum(abs, x .- reference) / P
+        end
+        order = fitted_order(ns, errors)
+        @info "Tier 3 strong order" name order errors
+        @testset "$name" begin
+            @test all(diff(collect(errors)) .< 0)
+            @test abs(order - 1) <= 0.25
+        end
+    end
+end
+
+@testset "Tier 3: both paths with recorded noise" begin
+    for (model, make_timer) in TIER3_CASES
+        timer = make_timer(8)
+        for_each_precision() do T
+            x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+            v = T.(randn(Xoshiro(9), length(x) * 8))
+            check_paths((x, v) -> em_trajectory(model, timer, x, v), x, v; T)
+        end
+    end
+end
