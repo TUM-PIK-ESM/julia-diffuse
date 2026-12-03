@@ -360,7 +360,10 @@ x_{k+1} = \\frac{\\sigma(\\tau_{k+1})}{\\hat\\sigma}\\hat x_k - \\alpha(\\tau_{k
   keep both positive at every grid time (e.g. `Flow` strictly inside ``(0, 1)``).
 - Number type of `state.position` throughout (D5f, D69). Expected order 2.
 - Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
-
+- On a time grid that is coarse in ``\\lambda`` near the data end (e.g. a uniform
+  [`VpTimer`](@ref) with a small `eps`), the last steps have a large ``h``, and
+  second-order convergence only sets in once the time step is small compared to `eps`.
+  A grid that is dense near the data end, such as [`HeunTimer`](@ref), avoids this.
 # Arguments
 - `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
 

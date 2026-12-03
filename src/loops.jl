@@ -136,7 +136,9 @@ function traced_loop(f::F, state, n::Int, invariants::Vararg{Any, N}) where {F, 
     # A traced loop carries its state as traced values; values that are compile-time
     # constants (e.g. a plain array captured in a closure) become constants in the program.
     state = trace_state(state)
-    @trace for k in 1:n
+    # Plain numbers captured by `f` (component parameters, e.g. a timer's endpoints) stay
+    # compile-time constants instead of being turned into traced loop values.
+    @trace track_numbers = false for k in 1:n
         state = f(state, k, invariants...)
     end
     return state
