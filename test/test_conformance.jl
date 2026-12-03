@@ -1,5 +1,5 @@
-using jdl.Testing: test_schedule_interface, test_diffusion_model_interface, test_timer_interface, test_prediction_interface
-
+using jdl.Testing: test_schedule_interface, test_diffusion_model_interface, test_timer_interface, test_prediction_interface,
+                   test_noise_source_interface
 # A schedule whose integral disagrees with β (the Diffuse CosineSchedule failure mode).
 struct InconsistentSchedule <: AbstractSchedule end
 jdl.beta(::InconsistentSchedule, t) = 2 * t
@@ -20,6 +20,21 @@ jdl.grid_time(::IncreasingTimer, k, ::Type{T}) where {T} = k * one(T)
 struct BrokenPrediction <: AbstractPrediction end
 jdl.from_x0_noise(::BrokenPrediction, x0, noise, model, x, t) = 2 .* x0
 jdl.to_x0_noise(::BrokenPrediction, q, model, x, t) = (q, q)
+
+using Random
+
+# A noise source that ignores the requested number type.
+struct WrongTypeNoise <: AbstractNoiseSource end
+jdl.draw(n::WrongTypeNoise, ::AbstractDrawDistribution, ::Type{T}, dims::Dims) where {T} =
+    (zeros(Float64, dims), n)
+jdl.copy_state(n::WrongTypeNoise) = n
+jdl.trace_state(n::WrongTypeNoise) = n
+
+# A noise source without copy_state / trace_state methods (D68).
+struct NoMethodsDrawNoise <: AbstractNoiseSource end
+jdl.draw(n::NoMethodsDrawNoise, ::AbstractDrawDistribution, ::Type{T}, dims::Dims) where {T} =
+    (zeros(T, dims), n)
+
 
 @testset "conformance: built-in components" begin
     test_schedule_interface(LinearSchedule(b_min = 0.1, b_max = 20.0))
@@ -42,6 +57,10 @@ jdl.to_x0_noise(::BrokenPrediction, q, model, x, t) = (q, q)
     for type in (X0Prediction(), NoisePrediction(), ScorePrediction(), VPrediction(), VelocityPrediction())
         test_prediction_interface(type, EDM(); t_range = (0.0, 2.0))
     end
+
+    test_noise_source_interface(T -> RNGNoise(Xoshiro(1));
+        make_reactant_source = T -> RNGNoise(Reactant.ReactantRNG(Reactant.to_rarray(UInt64[1, 0]))))
+    test_noise_source_interface(T -> RecordedNoise(T.(collect(1:64)) ./ 8))
 
 end
 
@@ -66,6 +85,19 @@ end
 
     ts = @testset CaptureTestSet "prediction" begin
         test_prediction_interface(BrokenPrediction(), Flow())
+    end
+    @test captured_failures(ts) >= 1
+    @test count_errors(ts) == 0
+
+        ts = @testset CaptureTestSet "noise source: wrong number type" begin
+        @test_logs (:error, r"compiled run_steps failed") match_mode = :any test_noise_source_interface(T -> WrongTypeNoise())
+
+    end
+    @test captured_failures(ts) >= 1
+    @test count_errors(ts) == 0
+
+    ts = @testset CaptureTestSet "noise source: missing methods" begin
+        @test_logs (:error, r"compiled run_steps failed") match_mode = :any test_noise_source_interface(T -> NoMethodsDrawNoise())
     end
     @test captured_failures(ts) >= 1
     @test count_errors(ts) == 0

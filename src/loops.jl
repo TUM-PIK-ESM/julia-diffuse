@@ -142,10 +142,6 @@ function traced_loop(f::F, state, n::Int, invariants::Vararg{Any, N}) where {F, 
     return state
 end
 
-# Copy of a loop state for run_steps (D39, D67): arrays copied, numbers and `nothing`
-# returned as they are (traced numbers are copied in jdlReactantExt), tuples and named
-# tuples element by element. Types holding a generator define a method that leaves the
-# generator alone (D16); other types raise an error naming the missing method.
 copy_state(x::AbstractArray) = copy(x)
 copy_state(x::Number) = x
 copy_state(::Nothing) = nothing
@@ -156,10 +152,6 @@ copy_state(x) = throw(ArgumentError(
     "Define a method `jdl.copy_state(::$(nameof(typeof(x))))`."))
 
 
-# Initial state of a compiled traced loop (D67): compile-time constants (plain arrays and
-# numbers) become constants inside the program, so the loop can carry them. Traced values
-# and other types are returned as they are; tuples and named tuples element by element.
-# Identity without Reactant; jdlReactantExt adds the methods.
 trace_state(x) = x
 trace_state(x::Tuple) = map(trace_state, x)
 trace_state(x::NamedTuple) = map(trace_state, x)

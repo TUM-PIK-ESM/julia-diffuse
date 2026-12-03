@@ -9,14 +9,12 @@ affine_step(x, k, θ, b) = θ .* x .+ b            # θ, b are invariants
 
 affine_exact(x0, θ, b, n) = θ .^ n .* x0 .+ b .* (θ .^ n .- 1) ./ (θ .- 1)
 
-# Stand-in for a noise source until WP1: the generator is not copied (D39).
-struct GeneratorBox{R}
-    rng::R
+# A generator carried in the state through RNGNoise (D16, D68).
+function draw_step(st, k)
+    ξ, noise = draw(st.noise, GaussianDraw(), Float64, (4,))
+    return (prev = st.last, last = ξ, noise = noise)
 end
-jdl.copy_state(b::GeneratorBox) = b
-draw_step(st, k) = (prev = st.last, last = randn(st.gen.rng, Float64, 4), gen = st.gen)
-draw_init(rng) = (prev = zeros(4), last = zeros(4), gen = GeneratorBox(rng))
-
+draw_init(rng) = (prev = zeros(4), last = zeros(4), noise = RNGNoise(rng))
 const STRATEGIES = (TracedLoop(), UnrolledLoop())
 
 @testset "run_steps" begin

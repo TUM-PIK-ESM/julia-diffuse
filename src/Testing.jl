@@ -3,7 +3,9 @@ module Testing
 using Test
 using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              n_steps, grid_time, noise_end, data_end, drift_coefficient, diffusion_coefficient,
-             to_x0_noise, from_x0_noise
+             to_x0_noise, from_x0_noise, number_type,
+             AbstractNoiseSource, GaussianDraw, UniformDraw, draw, copy_state, trace_state,
+             run_steps
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -276,6 +278,80 @@ function test_prediction_interface(type, model; t_range = (0.0, 1.0), rtol = 1e-
                         vcat(x0, noise, x))
             check_gradient(z -> sum(sum, to_x0_noise(type, z[1:n], model, z[n+1:2n], t)),
                         vcat(q, x))
+        end
+    end
+    return nothing
+end
+
+# Run f(); on an exception, log it and return nothing, so a conformance check reports a
+# failure (not an error) for a broken component.
+function attempt(f::F, what::String) where {F}
+    try
+        return f()
+    catch e
+        @error "$what failed" exception = (e, catch_backtrace())
+        return nothing
+    end
+end
+
+# True if `f` has a method for `S` other than the AbstractNoiseSource fallback (D68).
+has_own_method(f, ::Type{S}) where {S} =
+    which(f, Tuple{S}) !== which(f, Tuple{AbstractNoiseSource})
+
+"""
+    test_noise_source_interface(make_source; make_reactant_source = make_source)
+
+Conformance test for a custom [`AbstractNoiseSource`](@ref jdl.AbstractNoiseSource) (D68).
+`make_source(T)` returns a fresh noise source for number type `T` that can supply at least
+64 values; `make_reactant_source(T)` does the same for the Reactant path where the two
+differ (e.g. an `RNGNoise` holding a `ReactantRNG`, D16).
+
+Checks, in both precisions: draws of the requested number type and shape from both
+built-in distributions, on both paths; several draws per step with the source carried
+through [`run_steps`](@ref jdl.run_steps), on both paths; own methods of `copy_state` and
+`trace_state`; first-order AD on the plain path through a computation using a draw (D42).
+Values are not compared between paths, since generators differ there (D16). Requires
+`using Reactant, Enzyme`.
+"""
+function test_noise_source_interface(make_source::F; make_reactant_source::G = make_source) where {F, G}
+    S = typeof(make_source(Float64))
+    gradient = require_extension(:jdlEnzymeExt, "Enzyme").enzyme_gradient
+    @testset "noise source interface: $(nameof(S))" begin
+        @testset "draws: number type and shape, both paths" begin
+            for_each_precision() do T
+                for d in (GaussianDraw(), UniformDraw()), dims in ((5,), (2, 3))
+                    f = src -> draw(src, d, T, dims)[1]
+                    plain = attempt(() -> f(make_source(T)), "plain draw")
+                    @test plain isa AbstractArray && number_type(plain) == T && size(plain) == dims
+                    compiled = attempt(() -> run_on_reactant(f, make_reactant_source(T)), "compiled draw")
+                    @test compiled isa AbstractArray && eltype(compiled) == T && size(compiled) == dims
+                end
+            end
+        end
+        @testset "several draws per step, carried through run_steps" begin
+            for_each_precision() do T
+                step = (st, k) -> begin
+                    a, noise = draw(st.noise, GaussianDraw(), T, (2,))
+                    b, noise = draw(noise, UniformDraw(), T, (3,))
+                    (x = st.x .+ sum(a) .+ sum(b), noise = noise)
+                end
+                run = st -> run_steps(step, st, 3).x
+                plain = attempt(() -> run((x = zeros(T, 1), noise = make_source(T))), "plain run_steps")
+                @test plain isa AbstractArray && eltype(plain) == T
+                compiled = attempt(() -> run_on_reactant(run, (x = zeros(T, 1), noise = make_reactant_source(T))),
+                                   "compiled run_steps")
+                @test compiled isa AbstractArray && eltype(compiled) == T
+            end
+        end
+        @testset "own copy_state and trace_state methods (D68)" begin
+            @test has_own_method(copy_state, S)
+            @test has_own_method(trace_state, S)
+        end
+        @testset "first-order AD on the plain path (D42)" begin
+            f = θ -> sum(θ .* draw(make_source(Float64), GaussianDraw(), Float64, (3,))[1])
+            θ = [0.5, -1.0, 2.0]
+            g = attempt(() -> gradient(f, θ), "Enzyme gradient")
+            @test g isa AbstractArray && isapprox(g, finite_difference_gradient(f, θ); rtol = 1e-6)
         end
     end
     return nothing

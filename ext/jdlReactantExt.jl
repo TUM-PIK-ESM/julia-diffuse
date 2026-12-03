@@ -26,4 +26,15 @@ jdl.trace_state(x::Array{<:Number}) = Reactant.Ops.constant(x)
 jdl.trace_state(x::Number) = Reactant.Ops.constant(x)
 jdl.trace_state(x::Reactant.TracedRNumber) = x
 
+# D68: a traced cursor reads with a dynamic slice of static size. XLA clamps an
+# out-of-range start, which would silently repeat values, so a draw that runs past the
+# end becomes NaN instead. Multiplying by 1 leaves every recorded value exact.
+function jdl.read_recording(recording::AbstractVector, cursor::Reactant.TracedRNumber{<:Integer},
+                            m::Int)
+    T = Reactant.unwrapped_eltype(recording)
+    values = Reactant.Ops.dynamic_slice(recording, [cursor], [m])
+    fits = cursor + (m - 1) <= length(recording)
+    return values .* ifelse(fits, one(T), T(NaN))
+end
+
 end

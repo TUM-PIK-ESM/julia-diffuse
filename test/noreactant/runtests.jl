@@ -27,4 +27,11 @@ using jdl
         @test run_steps((s, k) -> s + k, 0f0, 4) === 10f0
         @test run_steps((s, k) -> s + k, 0f0, 4; strategy = UnrolledLoop()) === 10f0
     end
+
+    @testset "noise sources work without Reactant" begin
+        x, _ = draw(RecordedNoise([1f0, 2f0, 3f0]), GaussianDraw(), Float32, (2,))
+        @test x == Float32[1, 2]
+        @test run_steps((s, k) -> (draw(s, GaussianDraw(), Float32, (1,))[2]),
+                        RecordedNoise([1f0, 2f0, 3f0]), 3).cursor == 4
+    end
 end
