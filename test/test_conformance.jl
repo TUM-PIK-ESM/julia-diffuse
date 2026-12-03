@@ -1,5 +1,5 @@
 using jdl.Testing: test_schedule_interface, test_diffusion_model_interface, test_timer_interface, test_prediction_interface,
-                   test_noise_source_interface
+                   test_noise_source_interface, test_integrator_interface
 # A schedule whose integral disagrees with β (the Diffuse CosineSchedule failure mode).
 struct InconsistentSchedule <: AbstractSchedule end
 jdl.beta(::InconsistentSchedule, t) = 2 * t
@@ -35,6 +35,15 @@ struct NoMethodsDrawNoise <: AbstractNoiseSource end
 jdl.draw(n::NoMethodsDrawNoise, ::AbstractDrawDistribution, ::Type{T}, dims::Dims) where {T} =
     (zeros(T, dims), n)
 
+# An integrator that ignores the position's number type.
+struct WrongTypeIntegrator <: AbstractIntegrator end
+jdl.integrator_step(::WrongTypeIntegrator, model, timer, predictor, s, c, θ) =
+    IntegratorState(Float64.(s.position), s.step + 1, s.noise)
+
+# An integrator that does not advance the step counter (D69).
+struct StuckCounterIntegrator <: AbstractIntegrator end
+jdl.integrator_step(::StuckCounterIntegrator, model, timer, predictor, s, c, θ) =
+    IntegratorState(s.position, s.step, s.noise)
 
 @testset "conformance: built-in components" begin
     test_schedule_interface(LinearSchedule(b_min = 0.1, b_max = 20.0))
@@ -61,6 +70,8 @@ jdl.draw(n::NoMethodsDrawNoise, ::AbstractDrawDistribution, ::Type{T}, dims::Dim
     test_noise_source_interface(T -> RNGNoise(Xoshiro(1));
         make_reactant_source = T -> RNGNoise(Reactant.ReactantRNG(Reactant.to_rarray(UInt64[1, 0]))))
     test_noise_source_interface(T -> RecordedNoise(T.(collect(1:64)) ./ 8))
+
+    test_integrator_interface(EulerIntegrator())
 
 end
 
@@ -101,4 +112,12 @@ end
     end
     @test captured_failures(ts) >= 1
     @test count_errors(ts) == 0
+
+    for broken in (WrongTypeIntegrator(), StuckCounterIntegrator())
+        ts = @testset CaptureTestSet "integrator: $(nameof(typeof(broken)))" begin
+            test_integrator_interface(broken)
+        end
+        @test captured_failures(ts) >= 1
+        @test count_errors(ts) == 0
+    end
 end

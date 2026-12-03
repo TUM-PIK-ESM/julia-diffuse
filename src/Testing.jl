@@ -6,10 +6,11 @@ using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              to_x0_noise, from_x0_noise, number_type,
              AbstractNoiseSource, GaussianDraw, UniformDraw, draw, copy_state, trace_state,
              run_steps,
-             IntegratorState, RecordedNoise, AbstractDrawDistribution
+             IntegratorState, RNGNoise, RecordedNoise, AbstractDrawDistribution,
+             levels, integrator_step, AbstractIntegrator, Predictor, ScorePrediction, SDE, LinearSchedule, VpTimer
 
 import ..jdl                     # to add methods to jdl's interface functions (CountingNoise)
-using Random: AbstractRNG
+using Random: AbstractRNG, Xoshiro
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -405,6 +406,69 @@ function recorded_noise_for(f::F, state::IntegratorState, n::Integer,
                             invariants::Vararg{Any, N}; rng::AbstractRNG) where {F, N}
     T = number_type(state.position)
     return RecordedNoise(randn(rng, T, count_draws(f, state, n, invariants...)))
+end
+
+# Network returning the exact score of Gaussian data N(μ, s² I) under `model`, in the number
+# type of x (used by the integrator conformance test).
+function gaussian_score_network(model; μ = 0.5, s = 0.8)
+    return function (x, t, c, θ)
+        T = number_type(x)
+        α, σ = levels(model, reshape(t, ntuple(_ -> 1, ndims(x) - 1)..., length(t)))
+        return @. -(x - α * T(μ)) / (α^2 * T(s)^2 + σ^2)
+    end
+end
+
+"""
+    test_integrator_interface(integrator; model, timer)
+
+Conformance test for a custom [`AbstractIntegrator`](@ref jdl.AbstractIntegrator) (D69).
+Runs `integrator` with an exact-score network for Gaussian data under `model` (default
+`SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))`) and `timer` (default
+`VpTimer(n_steps = 4, eps = 1e-3, tf = 1.0)`); pass a model and a timer whose safe range
+suits the integrator.
+
+Checks, in both precisions: a step returns an `IntegratorState` of the position's number
+type and shape, with the counter incremented by one, and leaves its input unchanged (D5f,
+D17, D69); both paths agree at the first and the last step, with a traced step counter and
+recorded noise (P1, D68); through [`run_steps`](@ref jdl.run_steps), the counter equals
+`run_steps`' `k` in every step and ends at ``n + 1`` (D69). Requires `using Reactant`.
+First-order AD and the checks on noise-source use follow with the remaining integrators.
+"""
+function test_integrator_interface(integrator::AbstractIntegrator;
+        model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0)),
+        timer = VpTimer(n_steps = 4, eps = 1e-3, tf = 1.0))
+    predictor = Predictor(gaussian_score_network(model), ScorePrediction())
+    n = n_steps(timer)
+    step = (s, k) -> integrator_step(integrator, model, timer, predictor, s, nothing, nothing)
+    @testset "integrator interface: $(nameof(typeof(integrator)))" begin
+        for_each_precision() do T
+            x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+            rec = attempt(() -> recorded_noise_for(step, IntegratorState(copy(x), 1, RNGNoise(Xoshiro(0))), n;
+                                                   rng = Xoshiro(1)), "sizing the recording")
+            @test rec isa RecordedNoise
+            rec isa RecordedNoise || return
+
+            st = IntegratorState(copy(x), 1, rec)
+            r = attempt(() -> step(st, 1), "plain step")
+            @test r isa IntegratorState && number_type(r.position) == T && size(r.position) == size(x)
+            @test r isa IntegratorState && r.step == 2
+            @test st.position == x && st.step == 1
+
+            d = length(rec.recording) ÷ n                     # values drawn per step (fixed, D68)
+            for k in (1, n)
+                f = (x, k, v) -> step(IntegratorState(x, k, RecordedNoise(v, 1 + (k - 1) * d)), k).position
+                ok = attempt(() -> (check_paths(f, x, k, rec.recording; T); true), "both paths at step $k")
+                @test ok === true
+            end
+
+            seen = Tuple{Int, Int}[]
+            g = (s, k) -> (push!(seen, (s.step, k)); step(s, k))
+            final = attempt(() -> run_steps(g, IntegratorState(copy(x), 1, rec), n), "plain run_steps")
+            @test final isa IntegratorState && final.step == n + 1
+            @test length(seen) == n && all(p -> p[1] == p[2], seen)
+        end
+    end
+    return nothing
 end
 
 end

@@ -58,3 +58,83 @@ copy_state(s::IntegratorState) =
     IntegratorState(copy_state(s.position), copy_state(s.step), copy_state(s.noise))
 trace_state(s::IntegratorState) =
     IntegratorState(trace_state(s.position), trace_state(s.step), trace_state(s.noise))
+
+# Churn (D62) is a component of the deterministic integrators. Internal supertype: custom
+# churn is not part of D62's interface.
+abstract type AbstractChurn end
+
+"""
+    NoChurn()
+
+No stochastic churn: a step starts from the current state (D62). Draws no noise, so
+deterministic integrators stay deterministic.
+
+# Formula
+``\\hat x_k = x_k``, ``\\hat t_k = \\tau_k``.
+
+# Conventions
+- Default churn of every deterministic integrator (D44, D62).
+
+# Arguments
+None.
+
+# Example
+```jldoctest
+julia> EulerIntegrator().churn
+NoChurn()
+```
+"""
+struct NoChurn <: AbstractChurn end
+
+# The state a step starts from after churn (D62): (x̂, t̂, noise′).
+churn_step(::NoChurn, model, timer, state, ::Type{T}) where {T} =
+    (state.position, grid_time(timer, state.step, T), state.noise)
+
+"""
+    EulerIntegrator(; churn = NoChurn())
+
+Euler's method for the probability-flow ODE (D63).
+
+# Formula
+With ``(\\hat x_k, \\hat t_k)`` the state after churn (without churn ``(x_k, \\tau_k)``) and
+``u`` the probability-flow velocity ([`VelocityPrediction`](@ref), D48):
+```math
+x_{k+1} = \\hat x_k + u(\\hat x_k, \\hat t_k)\\,(\\tau_{k+1} - \\hat t_k).
+```
+
+# Conventions
+- Step ``k = `` `state.step` moves from ``\\tau_k`` to ``\\tau_{k+1}`` (D46, D69); the
+  returned state has counter ``k + 1``.
+- One network evaluation per step, requesting `VelocityPrediction()`.
+- Number type of `state.position` throughout (D5f, D69). Expected order 1.
+- Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
+
+# Arguments
+- `churn`: `NoChurn()` (default).
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> one.(x), VelocityPrediction());
+
+julia> timer = VpTimer(n_steps = 4, eps = 0.0, tf = 1.0);
+
+julia> s = integrator_step(EulerIntegrator(), Flow(), timer, p,
+                           IntegratorState([1.0 2.0], 1, RecordedNoise(Float64[])), nothing, nothing);
+
+julia> s.position, s.step
+([0.75 1.75], 2)
+```
+"""
+struct EulerIntegrator{C<:AbstractChurn} <: AbstractIntegrator
+    churn::C
+end
+EulerIntegrator(; churn::AbstractChurn = NoChurn()) = EulerIntegrator(churn)
+
+function integrator_step(integrator::EulerIntegrator, model, timer, predictor,
+                         state::IntegratorState, c, θ)
+    T = number_type(state.position)
+    x̂, t̂, noise = churn_step(integrator.churn, model, timer, state, T)
+    t_next = grid_time(timer, state.step + 1, T)
+    u = predict(VelocityPrediction(), predictor, model, x̂, t̂, c, θ)
+    return IntegratorState(x̂ .+ u .* (t_next - t̂), state.step + 1, noise)
+end
