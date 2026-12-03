@@ -83,6 +83,8 @@ jdl.integrator_step(::StuckCounterIntegrator, model, timer, predictor, s, c, θ)
     test_integrator_interface(DPMpp2sIntegrator())
     test_integrator_interface(DPMpp2sIntegrator(churn = StochasticChurn(rate = 1)))
 
+    test_integrator_interface(EulerMaruyamaIntegrator())
+
 end
 
 @testset "conformance: broken components are caught" begin

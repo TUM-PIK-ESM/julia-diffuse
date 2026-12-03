@@ -265,3 +265,52 @@ end
         end
     end
 end
+
+# Euler–Maruyama by D66's formula: general reverse-SDE drift.
+function expected_em(model, x, t, t_next, ξ)
+    T = eltype(x)
+    Δ = t - t_next
+    f, g = sde_coefficients(model, t)
+    s = gaussian_score(x, signal_level(model, t), noise_level(model, t), T(MU_REF), T(S_REF))
+    return x .+ (g^2 .* s .- f .* x) .* Δ .+ g * sqrt(Δ) .* ξ
+end
+
+# Diffuse's VP-only drift g²(½x + s), for showing that the test can tell the two apart.
+function diffuse_em(model, x, t, t_next, ξ)
+    T = eltype(x)
+    Δ = t - t_next
+    _, g = sde_coefficients(model, t)
+    s = gaussian_score(x, signal_level(model, t), noise_level(model, t), T(MU_REF), T(S_REF))
+    return x .+ g^2 .* (x ./ 2 .+ s) .* Δ .+ g * sqrt(Δ) .* ξ
+end
+
+@testset "Tier 1: EulerMaruyamaIntegrator (D66): $(nameof(typeof(model)))" for (model, timer) in TIER1_CASES
+    p = Predictor(exact_score_net(model), ScorePrediction())
+    for_each_precision() do T
+        x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+        ξ = T[0.25 -1.5 0.75; 1.0 -0.5 2.0]
+        for k in (1, 3, n_steps(timer))                       # noise also on the last step
+            τ, τ_next = grid_time(timer, k, T), grid_time(timer, k + 1, T)
+            st = IntegratorState(x, k, RecordedNoise(vec(ξ)))
+            r = integrator_step(EulerMaruyamaIntegrator(), model, timer, p, st, nothing, nothing)
+            expected = expected_em(model, x, τ, τ_next, ξ)
+            @test r.position ≈ expected
+            @test r.step == k + 1
+            @test r.noise.cursor == 1 + length(x)            # exactly one draw per step
+            @test st.position == x && st.step == k && st.noise.cursor == 1
+            if !(model isa SDE)                               # VP shortcut is wrong here (D66)
+                @test !(r.position ≈ diffuse_em(model, x, τ, τ_next, ξ))
+            end
+            check_paths((x, k, v) -> integrator_step(EulerMaruyamaIntegrator(), model, timer, p,
+                             IntegratorState(x, k, RecordedNoise(v, 1)), nothing, nothing).position,
+                        x, k, vec(ξ); T)
+        end
+    end
+end
+
+@testset "EulerMaruyama agrees with Diffuse's drift for the VP SDE (D66)" begin
+    model, timer = TIER1_CASES[1]
+    x, ξ = [0.3 -0.7 1.1; 0.2 0.5 -0.4], [0.25 -1.5 0.75; 1.0 -0.5 2.0]
+    τ, τ_next = grid_time(timer, 2, Float64), grid_time(timer, 3, Float64)
+    @test expected_em(model, x, τ, τ_next, ξ) ≈ diffuse_em(model, x, τ, τ_next, ξ)
+end

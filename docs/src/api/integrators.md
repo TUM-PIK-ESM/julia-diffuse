@@ -10,4 +10,5 @@ EulerIntegrator
 HeunIntegrator
 DDIMIntegrator
 DPMpp2sIntegrator
+EulerMaruyamaIntegrator
 ```

@@ -400,3 +400,63 @@ function integrator_step(integrator::DPMpp2sIntegrator, model, timer, predictor,
     x_next = (noise_level(model, t_next) / σ̂) .* x̂ .- (signal_level(model, t_next) * expm1(-h)) .* D
     return IntegratorState(x_next, state.step + 1, noise)
 end
+
+"""
+    EulerMaruyamaIntegrator()
+
+Euler–Maruyama for the reverse-time SDE (D66).
+
+# Formula
+With ``\\Delta = \\tau_k - \\tau_{k+1} > 0``, ``s`` the score at ``(x_k, \\tau_k)``
+([`ScorePrediction`](@ref)), ``f, g`` the model's SDE coefficients at ``\\tau_k`` (D52), and
+``\\xi`` one standard normal draw of the sample's shape:
+```math
+x_{k+1} = x_k + \\big(g^2 s - f\\,x_k\\big)\\,\\Delta + g\\sqrt{\\Delta}\\;\\xi .
+```
+
+# Conventions
+- Step ``k = `` `state.step` moves from ``\\tau_k`` to ``\\tau_{k+1}`` (D46, D69); the
+  returned state has counter ``k + 1``.
+- One network evaluation per step, requesting `ScorePrediction()`.
+- The general reverse-SDE drift, valid for every model (`SDE`, `Flow`, `EDM`). It equals
+  Diffuse's ``g^2(\\tfrac12 x + s)`` only for the variance-preserving `SDE`, where
+  ``f = -g^2/2`` (D66).
+- Noise on every step, including the last: the grid ends at the timer's data-end time
+  (D46), so the result samples the distribution there. Exactly one Gaussian draw of the
+  sample's shape per step (D66, D68).
+- No churn: the step is already stochastic (D44, D62).
+- ``f`` and ``g`` must be finite at every grid time except the last: e.g. `Flow`'s ``f``
+  is infinite at ``t = 1``, so the timer stops short of it (D58).
+- Number type of `state.position` throughout (D5f, D69). Expected strong order 1 for
+  additive noise (Gaussian data).
+
+# Arguments
+None.
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> zero(x), ScorePrediction());
+
+julia> timer = VpTimer(n_steps = 2, eps = 0.0, tf = 0.5);
+
+julia> s = integrator_step(EulerMaruyamaIntegrator(), EDM(), timer, p,
+                           IntegratorState([1.0 2.0], 1, RecordedNoise([0.0, 2.0])), nothing, nothing);
+
+julia> s.position, s.noise.cursor
+([1.0 3.0], 3)
+```
+"""
+struct EulerMaruyamaIntegrator <: AbstractIntegrator end
+
+function integrator_step(::EulerMaruyamaIntegrator, model, timer, predictor,
+                         state::IntegratorState, c, θ)
+    T = number_type(state.position)
+    x = state.position
+    τ, τ_next = grid_time(timer, state.step, T), grid_time(timer, state.step + 1, T)
+    Δ = τ - τ_next
+    f, g = sde_coefficients(model, τ)
+    s = predict(ScorePrediction(), predictor, model, x, τ, c, θ)
+    ξ, noise = draw(state.noise, GaussianDraw(), T, size(x))
+    x_next = x .+ (g^2 .* s .- f .* x) .* Δ .+ (g * sqrt(Δ)) .* ξ
+    return IntegratorState(x_next, state.step + 1, noise)
+end
