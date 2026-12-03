@@ -11,6 +11,9 @@ Required methods (see the design specification, D68):
 - [`draw`](@ref)`(source, distribution, T, dims)`
 - [`copy_state`](@ref)`(source)`
 - [`trace_state`](@ref)`(source)`
+
+Noise sources are never differentiated: for automatic differentiation, draws are
+constants (D70).
 """
 abstract type AbstractNoiseSource end
 
@@ -191,7 +194,10 @@ Gaussian and uniform draws read the same recording; the distribution is not chec
 - [`run_steps`](@ref) copies the cursor but not the read-only recording, and lifts both
   under a compiled `TracedLoop` (D61, D67, D68).
 - Functional: `draw` returns a new `RecordedNoise` and leaves the input unchanged (D17).
-
+- Gradients (D70): on the plain path, first-order gradients through
+  [`run_steps`](@ref) with a `RecordedNoise` in the state need Enzyme's runtime activity,
+  `Enzyme.gradient(set_runtime_activity(Reverse), …)`. On the Reactant path, and with
+  [`RNGNoise`](@ref) on either path, no extra setting is needed.
 # Arguments
 - `recording`: a vector of floating-point values. The cursor starts at 1.
 

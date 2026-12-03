@@ -191,3 +191,44 @@ end
                     T.(x), T.(v); T)
     end
 end
+
+using jdl.Testing: finite_difference_gradient
+
+const GRADIENT_INTEGRATORS = (EulerIntegrator(), HeunIntegrator(), DDIMIntegrator(), DPMpp2sIntegrator(),
+                              EulerMaruyamaIntegrator(), HeunIntegrator(churn = StochasticChurn(rate = 1)))
+
+@testset "R2: first-order gradients through trajectories (D70): $(nameof(typeof(integrator)))" for integrator in GRADIENT_INTEGRATORS
+    model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+    timer = VpTimer(n_steps = 4, eps = 0.05, tf = 1.0)
+    score = exact_score_net(model)
+    p = Predictor((x, t, c, θ) -> θ .* score(x, t, c, θ), ScorePrediction())   # depends on θ
+    step = (s, k, c, θ) -> integrator_step(integrator, model, timer, p, s, c, θ)
+    loss(x, θ, noise) = sum(abs2, run_steps(step, IntegratorState(x, 1, noise), 4, nothing, θ).position)
+
+    x0, θ0 = [0.3 -0.7 1.1; 0.2 0.5 -0.4], [0.9]
+    rec = randn(Xoshiro(21), 4 * length(x0))                 # one draw of the sample's shape per step
+    matches_fd(g, f, a) = isapprox(g, finite_difference_gradient(f, a); rtol = 1e-5)
+    rng_cases = ((θ -> loss(x0, θ, RNGNoise(Xoshiro(1))), θ0), (x -> loss(x, θ0, RNGNoise(Xoshiro(1))), x0))
+    rec_cases = ((θ -> loss(x0, θ, RecordedNoise(rec)), θ0), (x -> loss(x, θ0, RecordedNoise(rec)), x0))
+
+    @testset "plain path, RNGNoise, natural annotations" begin
+        for (f, a) in rng_cases                               # a fresh generator per call: same noise
+            @test matches_fd(Enzyme.gradient(Reverse, Const(f), a)[1], f, a)
+        end
+    end
+    @testset "plain path, RecordedNoise, runtime activity (D70)" begin
+        for (f, a) in rec_cases
+            @test matches_fd(Enzyme.gradient(set_runtime_activity(Reverse), Const(f), a)[1], f, a)
+            # D70's exception: reports "Unexpected Pass" once Enzyme accepts it, the cue to revisit D70.
+            @test_broken (Enzyme.gradient(Reverse, Const(f), a); true)
+        end
+    end
+    @testset "Reactant path, RecordedNoise, natural annotations" begin
+        for (f, a) in rec_cases
+            gradient_of = a -> Enzyme.gradient(Reverse, Const(f), a)
+            ra = Reactant.to_rarray(a)
+            g = Reactant.@jit gradient_of(ra)
+            @test matches_fd(Array(g[1]), f, a)
+        end
+    end
+end
