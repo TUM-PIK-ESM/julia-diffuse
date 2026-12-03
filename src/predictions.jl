@@ -295,11 +295,54 @@ julia> predict(X0Prediction(), p, Flow(), [0.5 1.0], 0.5, nothing, nothing)
 ```
 """
 function predict(target::AbstractPrediction, predictor::Predictor, model, x, t, c, θ)
+    output, tc = network_output(predictor, x, t, c, θ)
+    return convert_prediction(target, predictor.output, output, model, x, tc)
+end
+
+"""
+    predict(targets::Tuple, predictor, model, x, t, c, θ)
+
+Evaluate `predictor`'s network once and return the quantities of all prediction types in
+`targets`, as a tuple in the same order (D69).
+
+# Formula
+Entry ``i`` is `predict(targets[i], predictor, model, x, t, c, θ)`, computed from a single
+network evaluation.
+
+# Conventions
+- Each entry goes through exactly the path of a single `predict` call (including
+  model-specific conversions, D55), so it is bit-for-bit equal to that call.
+- `t`, `c` and the checks are as for a single target.
+
+# Arguments
+- `targets`: a non-empty tuple of [`AbstractPrediction`](@ref)s.
+- the rest as for a single target.
+
+# Example
+```jldoctest
+julia> p = Predictor((x, t, c, θ) -> zero(x), NoisePrediction());
+
+julia> x0, noise = predict((X0Prediction(), NoisePrediction()), p, Flow(), [0.5 1.0], 0.5, nothing, nothing);
+
+julia> x0
+1×2 Matrix{Float64}:
+ 1.0  2.0
+```
+"""
+function predict(targets::Tuple{AbstractPrediction, Vararg{AbstractPrediction}},
+                 predictor::Predictor, model, x, t, c, θ)
+    output, tc = network_output(predictor, x, t, c, θ)
+    return map(target -> convert_prediction(target, predictor.output, output, model, x, tc), targets)
+end
+
+# One network evaluation with the boundary checks (D14, D15, D24, D27); returns the output
+# and `t` shaped for the conversions. Shared by both `predict` methods, so they agree exactly.
+function network_output(predictor::Predictor, x, t, c, θ)
     check_trained_under(predictor)
     n = size(x, ndims(x))
     check_context(c, x, n)
     output = predictor.network(x, network_time(t, n), c, θ)
-    return convert_prediction(target, predictor.output, output, model, x, conversion_time(t, x))
+    return output, conversion_time(t, x)
 end
 
 # Hub conversion (D55); a method for a specific pair of types overrides it by dispatch.

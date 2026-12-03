@@ -9,7 +9,8 @@ export AbstractDiffusionModel, AbstractSchedule, signal_level, noise_level,
        forward_noise, training_target,
        AbstractLoopStrategy, TracedLoop, UnrolledLoop, run_steps,
        AbstractNoiseSource, AbstractDrawDistribution, GaussianDraw, UniformDraw, draw,
-       copy_state, trace_state, RNGNoise, RecordedNoise
+       copy_state, trace_state, RNGNoise, RecordedNoise,
+       AbstractIntegrator, IntegratorState, integrator_step
 
 include("schedules.jl")
 include("models.jl")
@@ -18,6 +19,7 @@ include("predictions.jl")
 include("training.jl")
 include("loops.jl")
 include("noise.jl")
+include("integrators.jl")
 include("Testing.jl")
 
 end

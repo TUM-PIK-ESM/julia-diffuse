@@ -15,6 +15,8 @@ makedocs(
         "Prediction types" => "api/predictions.md",
         "Training building blocks" => "api/training.md",
         "Loops" => "api/loops.md",
+        "Noise Sources" => "api/noise.md",
+        "Integrators" => "api/integrators.md"
     ],
     "Testing utilities" => "testing.md",
     ],
