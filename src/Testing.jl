@@ -5,7 +5,11 @@ using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              n_steps, grid_time, noise_end, data_end, drift_coefficient, diffusion_coefficient,
              to_x0_noise, from_x0_noise, number_type,
              AbstractNoiseSource, GaussianDraw, UniformDraw, draw, copy_state, trace_state,
-             run_steps
+             run_steps,
+             IntegratorState, RecordedNoise, AbstractDrawDistribution
+
+import ..jdl                     # to add methods to jdl's interface functions (CountingNoise)
+using Random: AbstractRNG
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -355,6 +359,52 @@ function test_noise_source_interface(make_source::F; make_reactant_source::G = m
         end
     end
     return nothing
+end
+
+# Noise source that returns zeros and counts the values requested (D68, D69). The number
+# of values a run draws does not depend on the values drawn (D2, D2b, D62, D66).
+struct CountingNoise <: jdl.AbstractNoiseSource
+    count::Int
+end
+jdl.draw(noise::CountingNoise, ::AbstractDrawDistribution, ::Type{T},
+         dims::Dims) where {T<:AbstractFloat} = (zeros(T, dims), CountingNoise(noise.count + prod(dims)))
+jdl.copy_state(noise::CountingNoise) = noise
+jdl.trace_state(noise::CountingNoise) = noise
+
+"""
+    count_draws(f, state::IntegratorState, n, invariants...)
+
+Number of noise values a run of `n` steps of `f` from `state` draws, for sizing a
+`RecordedNoise` exactly (D68, D69).
+
+Runs [`run_steps`](@ref jdl.run_steps)`(f, state′, n, invariants...)` once on the plain path,
+where `state′` is `state` with its noise source replaced by one that returns zeros and
+counts the requested values. The count does not depend on the values drawn, because loops
+have a fixed number of steps, steps have no data-dependent branches, and integrators draw
+a fixed amount per step (D2, D2b, D62, D66). `f` must return an `IntegratorState` and
+accept any noise source.
+"""
+function count_draws(f::F, state::IntegratorState, n::Integer,
+                     invariants::Vararg{Any, N}) where {F, N}
+    counting = IntegratorState(state.position, state.step, CountingNoise(0))
+    return run_steps(f, counting, n, invariants...).noise.count
+end
+
+"""
+    recorded_noise_for(f, state::IntegratorState, n, invariants...; rng)
+
+A `RecordedNoise` of exactly the length a run of `n` steps of `f` from `state` draws
+([`count_draws`](@ref)), filled with standard normal values from `rng` in the number type
+of `state.position` (D68, D69).
+
+All values are drawn from the standard normal distribution, including those that the run
+will read as uniform draws; build the recording by hand if a test needs uniform values
+there. `rng` is required (D16).
+"""
+function recorded_noise_for(f::F, state::IntegratorState, n::Integer,
+                            invariants::Vararg{Any, N}; rng::AbstractRNG) where {F, N}
+    T = number_type(state.position)
+    return RecordedNoise(randn(rng, T, count_draws(f, state, n, invariants...)))
 end
 
 end

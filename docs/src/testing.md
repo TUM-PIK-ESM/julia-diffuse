@@ -26,3 +26,10 @@ jdl.Testing.test_timer_interface
 jdl.Testing.test_prediction_interface
 jdl.Testing.test_noise_source_interface
 ```
+
+## Sizing recorded noise
+
+```@docs
+jdl.Testing.count_draws
+jdl.Testing.recorded_noise_for
+```

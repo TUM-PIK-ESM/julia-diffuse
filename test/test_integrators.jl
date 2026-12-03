@@ -57,4 +57,30 @@ linear_net(x, t, c, θ) = θ .* x .+ reshape(t, 1, :)
 
         @test run_on_reactant(() -> run_steps(step, st, 3; strategy = s).position) == [9.0, 12.0]   # D67
     end
+
+    @testset "sizing recorded noise (D68, D69)" begin
+        using Random: Xoshiro
+        using jdl.Testing: count_draws, recorded_noise_for
+
+        # Two draws of different shapes per step, and an invariant.
+        function two_draws(st, k, θ)
+            a, noise = draw(st.noise, GaussianDraw(), Float32, (2,))
+            b, noise = draw(noise, UniformDraw(), Float32, (1, 3))
+            IntegratorState(θ .* st.position .+ a .+ sum(b), st.step + 1, noise)
+        end
+        no_draws(st, k) = IntegratorState(st.position, st.step + 1, st.noise)
+
+        st = IntegratorState(zeros(Float32, 2), 1, RNGNoise(Xoshiro(1)))
+        @test count_draws(two_draws, st, 4, 0.5f0) == 4 * (2 + 3)
+        @test count_draws(no_draws, st, 4) == 0
+
+        rec = recorded_noise_for(two_draws, st, 4, 0.5f0; rng = Xoshiro(2))
+        @test rec isa RecordedNoise && eltype(rec.recording) == Float32
+        @test length(rec.recording) == 20
+
+        # Exactly consumed: a run from the recording ends one past its last value.
+        r = run_steps(two_draws, IntegratorState(zeros(Float32, 2), 1, rec), 4, 0.5f0)
+        @test r.noise.cursor == 21
+        @test_throws ArgumentError run_steps(two_draws, IntegratorState(zeros(Float32, 2), 1, rec), 5, 0.5f0)
+    end
 end
