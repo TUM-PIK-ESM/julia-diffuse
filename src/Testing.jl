@@ -10,7 +10,7 @@ using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              levels, integrator_step, AbstractIntegrator, Predictor, ScorePrediction, SDE, LinearSchedule, VpTimer
 
 import ..jdl                     # to add methods to jdl's interface functions (CountingNoise)
-using Random: AbstractRNG, Xoshiro
+using Random: AbstractRNG, Xoshiro, default_rng
 
 function require_extension(name::Symbol, pkgs::String)
     ext = Base.get_extension(parentmodule(@__MODULE__), name)
@@ -429,43 +429,74 @@ suits the integrator.
 
 Checks, in both precisions: a step returns an `IntegratorState` of the position's number
 type and shape, with the counter incremented by one, and leaves its input unchanged (D5f,
-D17, D69); both paths agree at the first and the last step, with a traced step counter and
-recorded noise (P1, D68); through [`run_steps`](@ref jdl.run_steps), the counter equals
-`run_steps`' `k` in every step and ends at ``n + 1`` (D69). Requires `using Reactant`.
-First-order AD and the checks on noise-source use follow with the remaining integrators.
+D17, D69); the same number of noise values is drawn in every step, every value of an
+exactly sized recording is used once, the global generator is never touched, and runs are
+deterministic given the noise source (D16, D68); both paths agree at the first and the last
+step, with a traced step counter and recorded noise (P1, D68); through
+[`run_steps`](@ref jdl.run_steps), the counter equals `run_steps`' `k` in every step and
+ends at ``n + 1`` (D69). In Float64 on the plain path: first-order gradients of a scalar
+function of a trajectory with respect to the network parameters and the initial position,
+against finite differences (D42, D70). Requires `using Reactant, Enzyme`.
 """
 function test_integrator_interface(integrator::AbstractIntegrator;
         model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0)),
         timer = VpTimer(n_steps = 4, eps = 1e-3, tf = 1.0))
-    predictor = Predictor(gaussian_score_network(model), ScorePrediction())
+    gradient = require_extension(:jdlEnzymeExt, "Enzyme").enzyme_gradient
+    score = gaussian_score_network(model)
+    predictor = Predictor((x, t, c, θ) -> θ .* score(x, t, c, θ), ScorePrediction())
     n = n_steps(timer)
-    step = (s, k) -> integrator_step(integrator, model, timer, predictor, s, nothing, nothing)
+    step = (s, k, θ) -> integrator_step(integrator, model, timer, predictor, s, nothing, θ)
     @testset "integrator interface: $(nameof(typeof(integrator)))" begin
         for_each_precision() do T
             x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
-            rec = attempt(() -> recorded_noise_for(step, IntegratorState(copy(x), 1, RNGNoise(Xoshiro(0))), n;
+            θ = T[1, 1]
+            rec = attempt(() -> recorded_noise_for(step, IntegratorState(copy(x), 1, RNGNoise(Xoshiro(0))), n, θ;
                                                    rng = Xoshiro(1)), "sizing the recording")
             @test rec isa RecordedNoise
             rec isa RecordedNoise || return
 
             st = IntegratorState(copy(x), 1, rec)
-            r = attempt(() -> step(st, 1), "plain step")
+            r = attempt(() -> step(st, 1, θ), "plain step")
             @test r isa IntegratorState && number_type(r.position) == T && size(r.position) == size(x)
             @test r isa IntegratorState && r.step == 2
             @test st.position == x && st.step == 1
 
-            d = length(rec.recording) ÷ n                     # values drawn per step (fixed, D68)
+            # Noise-source use (D16, D68)
+            per_step = attempt(() -> [count_draws(step, IntegratorState(copy(x), k, RNGNoise(Xoshiro(0))), 1, θ)
+                                      for k in 1:n], "counting draws per step")
+            @test per_step isa Vector{Int} && allequal(per_step)
+            d = length(rec.recording) ÷ n
+            run = () -> run_steps(step, IntegratorState(copy(x), 1, rec), n, θ)
+            global_before = copy(default_rng())
+            first_run = attempt(run, "plain run_steps")
+            @test copy(default_rng()) == global_before
+            @test first_run isa IntegratorState && first_run.noise isa RecordedNoise &&
+                  first_run.noise.cursor == length(rec.recording) + 1
+            second_run = attempt(run, "second plain run_steps")
+            @test first_run isa IntegratorState && second_run isa IntegratorState &&
+                  first_run.position == second_run.position
+
             for k in (1, n)
-                f = (x, k, v) -> step(IntegratorState(x, k, RecordedNoise(v, 1 + (k - 1) * d)), k).position
+                f = (x, k, v) -> step(IntegratorState(x, k, RecordedNoise(v, 1 + (k - 1) * d)), k, θ).position
                 ok = attempt(() -> (check_paths(f, x, k, rec.recording; T); true), "both paths at step $k")
                 @test ok === true
             end
 
             seen = Tuple{Int, Int}[]
-            g = (s, k) -> (push!(seen, (s.step, k)); step(s, k))
-            final = attempt(() -> run_steps(g, IntegratorState(copy(x), 1, rec), n), "plain run_steps")
+            g = (s, k, θ) -> (push!(seen, (s.step, k)); step(s, k, θ))
+            final = attempt(() -> run_steps(g, IntegratorState(copy(x), 1, rec), n, θ), "plain run_steps (counter)")
             @test final isa IntegratorState && final.step == n + 1
             @test length(seen) == n && all(p -> p[1] == p[2], seen)
+        end
+
+        @testset "first-order AD on the plain path (D42, D70)" begin
+            x = [0.3 -0.7 1.1; 0.2 0.5 -0.4]
+            θ = [1.0, 0.9]
+            loss = (x, θ) -> sum(abs2, run_steps(step, IntegratorState(x, 1, RNGNoise(Xoshiro(2))), n, θ).position)
+            for (f, a, what) in ((θ′ -> loss(x, θ′), θ, "∇θ"), (x′ -> loss(x′, θ), x, "∇x"))
+                g = attempt(() -> gradient(f, a), "Enzyme gradient $what")
+                @test g isa AbstractArray && isapprox(g, finite_difference_gradient(f, a); rtol = 1e-6)
+            end
         end
     end
     return nothing

@@ -45,6 +45,18 @@ struct StuckCounterIntegrator <: AbstractIntegrator end
 jdl.integrator_step(::StuckCounterIntegrator, model, timer, predictor, s, c, θ) =
     IntegratorState(s.position, s.step, s.noise)
 
+# An integrator that draws from the global generator (D16).
+struct GlobalRNGIntegrator <: AbstractIntegrator end
+jdl.integrator_step(::GlobalRNGIntegrator, model, timer, predictor, s, c, θ) =
+    IntegratorState(s.position .+ randn(eltype(s.position), size(s.position)) ./ 100, s.step + 1, s.noise)
+
+# An integrator that draws but returns the old noise source, so every step reuses the same values (D68).
+struct DroppedNoiseIntegrator <: AbstractIntegrator end
+function jdl.integrator_step(::DroppedNoiseIntegrator, model, timer, predictor, s, c, θ)
+    z, _ = draw(s.noise, GaussianDraw(), eltype(s.position), size(s.position))
+    return IntegratorState(s.position .+ z ./ 100, s.step + 1, s.noise)
+end
+
 @testset "conformance: built-in components" begin
     test_schedule_interface(LinearSchedule(b_min = 0.1, b_max = 20.0))
     test_schedule_interface(CosineSchedule())
@@ -125,9 +137,10 @@ end
     @test captured_failures(ts) >= 1
     @test count_errors(ts) == 0
 
-    for broken in (WrongTypeIntegrator(), StuckCounterIntegrator())
+    for broken in (WrongTypeIntegrator(), StuckCounterIntegrator(), GlobalRNGIntegrator(), DroppedNoiseIntegrator())
         ts = @testset CaptureTestSet "integrator: $(nameof(typeof(broken)))" begin
-            test_integrator_interface(broken)
+            # attempt logs each exception it catches; capture the logs so they don't print
+            @test_logs match_mode = :any test_integrator_interface(broken)
         end
         @test captured_failures(ts) >= 1
         @test count_errors(ts) == 0
