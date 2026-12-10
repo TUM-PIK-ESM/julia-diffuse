@@ -26,3 +26,9 @@ makedocs(
     ],
     format = Documenter.HTML(edit_link = "main"),
 )
+
+deploydocs(
+    repo = "github.com/TUM-PIK-ESM/julia-diffuse.git",
+    devbranch = "main",
+    push_preview = false,
+)
