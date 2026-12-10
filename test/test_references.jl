@@ -1,3 +1,5 @@
+using Random: Xoshiro
+
 function x0_mean_by_quadrature(x, α, σ, μ, s; n = 200_001, width = 12)
     x0s = range(μ - width * s, μ + width * s; length = n)
     w = @. exp(-(x0s - μ)^2 / (2s^2) - (x - α * x0s)^2 / (2σ^2))
@@ -99,6 +101,52 @@ end
         q = mixture_quantities(g32, Float32.(x), 0.8f0, 0.6f0)
         @test eltype(q.score) == eltype(q.x0) == eltype(q.noise) == Float32
     end
+
+    @testset "noised mixture: density equals the noised density" begin
+        for (α, σ) in cases
+            @test mixture_logpdf(noised_mixture(gm, α, σ), x, 1.0, 0.0) ≈ mixture_logpdf(gm, x, α, σ)
+        end
+    end
+
+    @testset "moments match quadrature of the 1-D marginal" begin
+        for k in 1:2
+            mo = mixture_moments(gm, k)
+            xs = range(-15.0, 15.0; length = 600_001)
+            p = sum(gm.weights[i] .* exp.(-(xs .- gm.means[i][k]) .^ 2 ./ (2 * gm.stds[i]^2)) ./
+                    (sqrt(2π) * gm.stds[i]) for i in 1:2)
+            Z = sum(p)
+            m = sum(xs .* p) / Z
+            @test mo.mean ≈ m rtol = 1e-8
+            @test mo.var ≈ sum((xs .- m) .^ 2 .* p) / Z rtol = 1e-8
+            @test mo.m4 ≈ sum((xs .- m) .^ 4 .* p) / Z rtol = 1e-8
+        end
+    end
+
+    @testset "exact sampler: moments and mean responsibility (z = 4.5)" begin
+        n = 200_000
+        s = sample_mixture(Xoshiro(5), gm, n)
+        for k in 1:2
+            mo = mixture_moments(gm, k)
+            @test abs(sum(s[k, :]) / n - mo.mean) < 4.5 * sqrt(mo.var / n)
+        end
+        r = mixture_quantities(gm, s, 1.0, 0.0).responsibilities    # E[p(i | x)] = wᵢ
+        for i in 1:2
+            ri = vec(r[i])
+            m = sum(ri) / n
+            @test abs(m - gm.weights[i]) < 4.5 * sqrt(sum(abs2, ri .- m) / (n - 1) / n)
+        end
+    end
+
+    @testset "score network: per-sample t (Tier 4 reference)" begin
+        model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+        t = [0.2, 0.5, 0.9]
+        net = mixture_score_net(gm, model)
+        for j in 1:3
+            α, σ = signal_level(model, t[j]), noise_level(model, t[j])
+            @test net(x, t, nothing, nothing)[:, j] ≈ mixture_quantities(gm, x[:, j:j], α, σ).score[:, 1]
+        end
+    end
+
 end
 
 @testset "exact probability-flow solution for Gaussian data" begin
