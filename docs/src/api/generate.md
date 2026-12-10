@@ -1,4 +1,4 @@
-# Sampling
+# generate
 
 ```@docs
 generate

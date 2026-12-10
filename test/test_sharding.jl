@@ -53,3 +53,52 @@ end
         end
     end
 end
+
+@testset "generate on sharded arrays (D8, D13)" begin
+    devices = Reactant.devices()
+    @test length(devices) >= 4
+    mesh = Sharding.Mesh(reshape(devices[1:4], 4), (:batch,))
+    batch_last = Sharding.NamedSharding(mesh, (nothing, :batch))
+    replicated = Sharding.NamedSharding(mesh, (nothing,))
+
+    n = 8                                               # divisible by the 4 devices
+    model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+    timer = VpTimer(n_steps = 4, eps = 0.05, tf = 1.0)
+    # Conditional network: exact score of x₀ | c ~ N(c, θ² I), so c actually reaches the network.
+    net = function (x, t, c, θ)
+        α = reshape(signal_level.(Ref(model), t), 1, :)
+        σ = reshape(noise_level.(Ref(model), t), 1, :)
+        return @. -(x - α * c) / (α^2 * θ^2 + σ^2)
+    end
+    c = reshape(collect(range(-1.0, 1.0; length = n)), 1, n)
+    θ = [0.3]
+
+    for integrator in (EulerMaruyamaIntegrator(), HeunIntegrator())
+        @testset "$(nameof(typeof(integrator)))" begin
+            d = Denoiser(model, timer, Predictor(net, ScorePrediction()), integrator;
+                         sample_shape = (2,), number_type = Float64)
+
+            # Recorded noise: sharded and unsharded runs must agree, samples and history.
+            rec = jdl.Testing.recorded_noise_for(d, c, θ; n_particles = n, rng = Xoshiro(1)).recording
+            run = function (c, θ, rec)
+                r = generate(d, c, θ; n_particles = n, noise = RecordedNoise(rec), history = RecordHistory())
+                return r.samples, r.history
+            end
+            c_s = Reactant.to_rarray(c; sharding = batch_last)     # particle dimension split (D13)
+            θ_s = Reactant.to_rarray(θ; sharding = replicated)
+            rec_s = Reactant.to_rarray(rec; sharding = replicated)
+            compiled = Reactant.@compile run(c_s, θ_s, rec_s)
+            samples, history = compiled(c_s, θ_s, rec_s)
+            samples_ref, history_ref = run(c, θ, rec)
+            @test Array(samples) ≈ samples_ref
+            @test Array(history) ≈ history_ref
+
+            # A generator on the mesh: compiles, runs, finite.
+            rng = Reactant.ReactantRNG(Reactant.to_rarray(UInt64[3, 0]; sharding = replicated))
+            g = (c, θ, rng) -> generate(d, c, θ; n_particles = n, rng).samples
+            compiled_g = Reactant.@compile g(c_s, θ_s, rng)
+            out = Array(compiled_g(c_s, θ_s, rng))
+            @test size(out) == (2, n) && all(isfinite, out)
+        end
+    end
+end

@@ -64,11 +64,9 @@ noise. Samples are stored with the batch dimension last.
 | M0 | Technical risk prototypes (nested automatic differentiation, traced loops) | Complete |
 | M1: Foundations | Diffusion models and schedules, time grids, prediction-type conversions, training building blocks, test harness | Complete |
 | M2: Stepping | Noise sources, integrator steps, loop primitive, integrator trajectories | Complete |
-| M3: Sampling | Denoiser step, `generate`, Lux adapter, first examples | In planning |
+| M3: Sampling | Denoiser step, `generate`, Lux adapter, first examples | Complete |
 | M4: Guidance and release | Linear conditional guidance, examples, GPU validation | Planned |
 
-The high-level `generate` interface arrives with M3. Until then, samplers are assembled
-from integrator steps and `run_steps`, as shown below.
 
 ## Installation
 
@@ -85,47 +83,43 @@ loaded.
 
 ## Usage
 
-The following example samples with the Euler–Maruyama method. It uses standard normal
-data under a variance-preserving SDE, for which every noised marginal is standard normal
-and the exact score is `-x`.
+The following example samples standard normal data under a variance-preserving SDE, for
+which every noised marginal is standard normal and the exact score is `-x`.
 
 ```julia
 using jdl, Random
 
-model      = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
-timer      = VpTimer(n_steps = 100, eps = 1e-3, tf = 1.0)
-predictor  = Predictor((x, t, c, θ) -> -x, ScorePrediction())   # network f(x, t, c, θ)
-integrator = EulerMaruyamaIntegrator()
+model     = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))
+timer     = VpTimer(n_steps = 100, eps = 1e-3, tf = 1.0)
+predictor = Predictor((x, t, c, θ) -> -x, ScorePrediction())   # network f(x, t, c, θ)
+denoiser  = Denoiser(model, timer, predictor, HeunIntegrator(); sample_shape = (2,))
 
-# One reverse step. Conditioning c and parameters θ are passed as loop invariants.
-step_fn = (s, k, c, θ) -> integrator_step(integrator, model, timer, predictor, s, c, θ)
-
-x_T     = randn(Xoshiro(0), Float32, 2, 1000)        # 1000 samples, batch dimension last
-state   = IntegratorState(x_T, 1, RNGNoise(Xoshiro(1)))
-final   = run_steps(step_fn, state, n_steps(timer), nothing, nothing)
-samples = final.position                              # 2 × 1000 Matrix{Float32}
+result  = generate(denoiser, nothing, nothing; n_particles = 1000, rng = Xoshiro(0))
+samples = result.samples                              # 2 × 1000 Matrix{Float32}
 ```
 
-The same code compiles with Reactant. Random number generators are always explicit;
-under Reactant, a `ReactantRNG` is created outside the compiled function and passed in.
+The same call is traced as part of your own compiled function. Random number generators
+are always explicit; under Reactant, a `ReactantRNG` is created outside the compiled
+function and passed in, and parameters θ are inputs, so new θ need no recompilation.
 
 ```julia
 using Reactant
 
-sample = (x, rng) -> run_steps(step_fn, IntegratorState(x, 1, RNGNoise(rng)),
-                               n_steps(timer), nothing, nothing).position
-
-x_r      = Reactant.to_rarray(x_T)
+sample   = (c, θ, rng) -> generate(denoiser, c, θ; n_particles = 1000, rng).samples
 rng      = Reactant.ReactantRNG(Reactant.to_rarray(UInt64[1, 0]))
-compiled = Reactant.@compile sample(x_r, rng)
-samples  = compiled(x_r, rng)                         # fresh draws on every call
+compiled = Reactant.@compile sample(nothing, nothing, rng)
+samples  = compiled(nothing, nothing, rng)            # fresh draws on every call
 ```
+
+See the documentation's "Sampling" page for conditioning, history, gradients and training,
+and `examples/` for runnable programs (a Gaussian mixture, Lux training, sampling inside a
+compiled simulation step).
 
 ## Custom components
 
 Each component kind is defined by an abstract type with a short list of required
 methods, for example `AbstractDiffusionModel`, `AbstractSchedule`, `AbstractTimer`,
-`AbstractPrediction`, `AbstractNoiseSource` and `AbstractIntegrator`. For each,
+`AbstractPrediction`, `AbstractNoiseSource`, `AbstractIntegrator` and `AbstractDenoiser`. For each,
 `jdl.Testing` provides a conformance test that checks number-type preservation,
 functional behavior, traceability under Reactant and differentiability with Enzyme:
 

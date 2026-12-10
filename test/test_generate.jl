@@ -198,6 +198,9 @@ end
     rec = recorded_noise_for(d, nothing, [1.0]; n_particles = NP, rng = Xoshiro(2))
     @test length(rec.recording) == 2NP * (1 + n_steps(GEN_TIMER))   # initial draw + one per step
     @test eltype(rec.recording) == Float64
+
+    @test eltype(recorded_noise_for(gen_denoiser(Float32), nothing, Float32[1]; n_particles = NP, rng = Xoshiro(2)).recording) == Float32
+    
     r = generate(d, nothing, [1.0]; n_particles = NP, noise = rec)
     @test r.state.integrator_state.noise.cursor == length(rec.recording) + 1   # every value used once
     det = gen_denoiser(Float32; integrator = EulerIntegrator())
