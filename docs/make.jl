@@ -18,7 +18,8 @@ makedocs(
         "Noise Sources" => "api/noise.md",
         "Integrators" => "api/integrators.md",
         "Denoisers" => "api/denoisers.md",
-        "Sampling" => "api/generate.md"
+        "Sampling" => "api/generate.md",
+        "Networks" => "api/networks.md",
     ],
     "Testing utilities" => "testing.md",
     ],

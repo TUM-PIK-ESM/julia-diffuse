@@ -28,6 +28,7 @@ const GROUP = get(ENV, "JDL_TEST_GROUP", "all")
         include("test_trajectories.jl")
         include("test_denoisers.jl")
         include("test_generate.jl")
+        include("test_lux.jl")
     end
 
     if GROUP == "sharding"

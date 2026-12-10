@@ -13,7 +13,8 @@ export AbstractDiffusionModel, AbstractSchedule, signal_level, noise_level,
        AbstractIntegrator, IntegratorState, integrator_step, NoChurn, EulerIntegrator,
        StochasticChurn, HeunIntegrator, DDIMIntegrator, DPMpp2sIntegrator, EulerMaruyamaIntegrator,
        AbstractDenoiser, Denoiser, DenoiserState, denoiser_step, base_denoiser,
-       generate, NoHistory, RecordHistory, FromNoise
+       generate, NoHistory, RecordHistory, FromNoise,
+       LuxNetwork
 
 include("schedules.jl")
 include("models.jl")
@@ -25,6 +26,7 @@ include("noise.jl")
 include("integrators.jl")
 include("denoisers.jl")
 include("generate.jl")
+include("networks.jl")
 include("Testing.jl")
 
 end
