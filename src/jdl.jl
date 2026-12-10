@@ -11,7 +11,8 @@ export AbstractDiffusionModel, AbstractSchedule, signal_level, noise_level,
        AbstractNoiseSource, AbstractDrawDistribution, GaussianDraw, UniformDraw, draw,
        copy_state, trace_state, RNGNoise, RecordedNoise,
        AbstractIntegrator, IntegratorState, integrator_step, NoChurn, EulerIntegrator,
-       StochasticChurn, HeunIntegrator, DDIMIntegrator, DPMpp2sIntegrator, EulerMaruyamaIntegrator
+       StochasticChurn, HeunIntegrator, DDIMIntegrator, DPMpp2sIntegrator, EulerMaruyamaIntegrator,
+       AbstractDenoiser, Denoiser, DenoiserState, denoiser_step, base_denoiser
 
 include("schedules.jl")
 include("models.jl")
@@ -21,6 +22,7 @@ include("training.jl")
 include("loops.jl")
 include("noise.jl")
 include("integrators.jl")
+include("denoisers.jl")
 include("Testing.jl")
 
 end

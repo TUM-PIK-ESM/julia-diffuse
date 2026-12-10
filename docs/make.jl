@@ -16,7 +16,8 @@ makedocs(
         "Training building blocks" => "api/training.md",
         "Loops" => "api/loops.md",
         "Noise Sources" => "api/noise.md",
-        "Integrators" => "api/integrators.md"
+        "Integrators" => "api/integrators.md",
+        "Denoisers" => "api/denoisers.md"
     ],
     "Testing utilities" => "testing.md",
     ],

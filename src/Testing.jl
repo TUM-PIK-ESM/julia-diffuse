@@ -7,7 +7,8 @@ using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              AbstractNoiseSource, GaussianDraw, UniformDraw, draw, copy_state, trace_state,
              run_steps,
              IntegratorState, RNGNoise, RecordedNoise, AbstractDrawDistribution,
-             levels, integrator_step, AbstractIntegrator, Predictor, ScorePrediction, SDE, LinearSchedule, VpTimer
+             levels, integrator_step, AbstractIntegrator, Predictor, ScorePrediction, SDE, LinearSchedule, VpTimer,
+             AbstractDenoiser, Denoiser, DenoiserState, denoiser_step, base_denoiser, EulerIntegrator
 
 import ..jdl                     # to add methods to jdl's interface functions (CountingNoise)
 using Random: AbstractRNG, Xoshiro, default_rng
@@ -496,6 +497,127 @@ function test_integrator_interface(integrator::AbstractIntegrator;
             for (f, a, what) in ((θ′ -> loss(x, θ′), θ, "∇θ"), (x′ -> loss(x′, θ), x, "∇x"))
                 g = attempt(() -> gradient(f, a), "Enzyme gradient $what")
                 @test g isa AbstractArray && isapprox(g, finite_difference_gradient(f, a); rtol = 1e-6)
+            end
+        end
+    end
+    return nothing
+end
+
+# Internal: replace / read the noise source of a loop state, at either step layer.
+with_noise(s::IntegratorState, noise) = IntegratorState(s.position, s.step, noise)
+with_noise(s::DenoiserState, noise) = DenoiserState(with_noise(s.integrator_state, noise), s.method_data)
+noise_of(s::IntegratorState) = s.noise
+noise_of(s::DenoiserState) = s.integrator_state.noise
+
+"""
+    test_denoiser_interface(make_denoiser; model, timer, integrator,
+                            make_measurement = (T, n) -> nothing)
+
+Conformance test for a custom [`AbstractDenoiser`](@ref jdl.AbstractDenoiser) (D82). The
+test builds a base [`Denoiser`](@ref jdl.Denoiser) in each precision, with an exact-score
+network for Gaussian data under `model` (scaled by an array θ), `timer` and `integrator`
+(defaults `SDE(LinearSchedule(b_min = 0.1, b_max = 20.0))`,
+`VpTimer(n_steps = 4, eps = 1e-3, tf = 1.0)`, `EulerIntegrator()`), and two-dimensional
+samples. `make_denoiser(base)` returns the denoiser under test (`identity` for the built-in
+`Denoiser`). `make_measurement(T, n_particles)` returns the measurement `y` passed to every
+step (default `nothing`, D80).
+
+Checks, in both precisions: `base_denoiser` returns the base it was built on (D81); a step
+returns a `DenoiserState` of the base's number type and the position's shape, with the
+counter incremented by one, and leaves its input unchanged (D5f, D17, D79); the same number
+of noise values is drawn in every step, every value of an exactly sized recording is used
+once, the global generator is never touched, and runs are deterministic given the noise
+source (D16, D68); both paths agree at the first and the last step, with a traced step
+counter and recorded noise (P1); through [`run_steps`](@ref jdl.run_steps), the counter
+equals `run_steps`' `k` in every step and ends at ``n + 1`` (D69). In Float64 on the plain
+path: first-order gradients of a scalar function of a trajectory with respect to the
+network parameters and the initial position, against finite differences (D42, D70).
+Requires `using Reactant, Enzyme`.
+"""
+function test_denoiser_interface(make_denoiser::F;
+        model = SDE(LinearSchedule(b_min = 0.1, b_max = 20.0)),
+        timer = VpTimer(n_steps = 4, eps = 1e-3, tf = 1.0),
+        integrator = EulerIntegrator(),
+        make_measurement::G = (T, n) -> nothing) where {F, G}
+    gradient = require_extension(:jdlEnzymeExt, "Enzyme").enzyme_gradient
+    score = gaussian_score_network(model)
+    predictor = Predictor((x, t, c, θ) -> θ .* score(x, t, c, θ), ScorePrediction())
+    n = n_steps(timer)
+    make_base(T) = Denoiser(model, timer, predictor, integrator; sample_shape = (2,), number_type = T)
+    make_step(d) = (s, k, θ, y) -> denoiser_step(d, s, nothing, θ, y)
+    start(x, k, noise) = DenoiserState(IntegratorState(x, k, noise))
+    probe = attempt(() -> make_denoiser(make_base(Float64)), "make_denoiser")
+    name = probe === nothing ? "make_denoiser failed" : string(nameof(typeof(probe)))
+
+    @testset "denoiser interface: $name" begin
+        for_each_precision() do T
+            base = make_base(T)
+            d = attempt(() -> make_denoiser(base), "make_denoiser")
+            @test d isa AbstractDenoiser
+            d isa AbstractDenoiser || return
+            @test attempt(() -> base_denoiser(d), "base_denoiser") === base
+
+            x = T[0.3 -0.7 1.1; 0.2 0.5 -0.4]
+            θ = T[1, 1]
+            y = make_measurement(T, size(x, ndims(x)))
+            step = make_step(d)
+            count_from(k, steps) =
+                noise_of(run_steps(step, start(copy(x), k, CountingNoise(0)), steps, θ, y)).count
+
+            total = attempt(() -> count_from(1, n), "counting draws")
+            @test total isa Int
+            total isa Int || return
+            rec = RecordedNoise(randn(Xoshiro(1), T, total))
+
+            st = start(copy(x), 1, rec)
+            r = attempt(() -> step(st, 1, θ, y), "plain step")
+            @test r isa DenoiserState && number_type(r.integrator_state.position) == T &&
+                  size(r.integrator_state.position) == size(x)
+            @test r isa DenoiserState && r.integrator_state.step == 2
+            @test st.integrator_state.position == x && st.integrator_state.step == 1
+
+            # Noise-source use (D16, D68)
+            per_step = attempt(() -> [count_from(k, 1) for k in 1:n], "counting draws per step")
+            @test per_step isa Vector{Int} && allequal(per_step)
+            run = () -> run_steps(step, start(copy(x), 1, rec), n, θ, y)
+            global_before = copy(default_rng())
+            first_run = attempt(run, "plain run_steps")
+            @test copy(default_rng()) == global_before
+            @test first_run isa DenoiserState && noise_of(first_run) isa RecordedNoise &&
+                  noise_of(first_run).cursor == total + 1
+            second_run = attempt(run, "second plain run_steps")
+            @test first_run isa DenoiserState && second_run isa DenoiserState &&
+                  first_run.integrator_state.position == second_run.integrator_state.position
+
+            # Both paths (P1), traced counter, recorded noise
+            per = total ÷ n
+            for k in (1, n)
+                f = (x, k, v) -> step(start(x, k, RecordedNoise(v, 1 + (k - 1) * per)), k, θ, y).integrator_state.position
+                ok = attempt(() -> (check_paths(f, x, k, rec.recording; T); true), "both paths at step $k")
+                @test ok === true
+            end
+
+            # Counter and run_steps' k (D69)
+            seen = Tuple{Int, Int}[]
+            g = (s, k, θ, y) -> (push!(seen, (s.integrator_state.step, k)); step(s, k, θ, y))
+            final = attempt(() -> run_steps(g, start(copy(x), 1, rec), n, θ, y), "plain run_steps (counter)")
+            @test final isa DenoiserState && final.integrator_state.step == n + 1
+            @test length(seen) == n && all(p -> p[1] == p[2], seen)
+        end
+
+        @testset "first-order AD on the plain path (D42, D70)" begin
+            d = attempt(() -> make_denoiser(make_base(Float64)), "make_denoiser")
+            @test d isa AbstractDenoiser
+            d isa AbstractDenoiser || return
+            step = make_step(d)
+            x = [0.3 -0.7 1.1; 0.2 0.5 -0.4]
+            θ = [1.0, 0.9]
+            y = make_measurement(Float64, size(x, ndims(x)))
+            loss = (x, θ) -> sum(abs2,
+                run_steps(step, start(x, 1, RNGNoise(Xoshiro(2))), n, θ, y).integrator_state.position)
+            for (f, a, what) in ((θ′ -> loss(x, θ′), θ, "∇θ"), (x′ -> loss(x′, θ), x, "∇x"))
+                grad = attempt(() -> gradient(f, a), "Enzyme gradient $what")
+                @test grad isa AbstractArray && isapprox(grad, finite_difference_gradient(f, a); rtol = 1e-6)
             end
         end
     end
