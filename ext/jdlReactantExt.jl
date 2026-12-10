@@ -37,4 +37,14 @@ function jdl.read_recording(recording::AbstractVector, cursor::Reactant.TracedRN
     return values .* ifelse(fits, one(T), T(NaN))
 end
 
+# History under a traced loop (D73): the step counter is traced, so write entry i with a
+# dynamic update slice of static size. Ops.reshape (not Base.reshape, which returns a lazy
+# wrapper) gives the TracedRArray that dynamic_update_slice requires.
+function jdl.write_history(h::Reactant.TracedRArray, x::Reactant.TracedRArray,
+                           i::Reactant.TracedRNumber{<:Integer})
+    update = Reactant.Ops.reshape(x, size(x)..., 1)
+    starts = [ntuple(_ -> 1, ndims(x))..., i]
+    return Reactant.Ops.dynamic_update_slice(h, update, starts)
+end
+
 end

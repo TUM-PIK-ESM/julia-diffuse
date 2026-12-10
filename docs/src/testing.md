@@ -26,6 +26,7 @@ jdl.Testing.test_timer_interface
 jdl.Testing.test_prediction_interface
 jdl.Testing.test_noise_source_interface
 jdl.Testing.test_integrator_interface
+jdl.Testing.test_denoiser_interface
 ```
 
 ## Sizing recorded noise

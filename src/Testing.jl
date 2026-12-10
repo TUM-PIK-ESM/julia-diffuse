@@ -8,7 +8,8 @@ using ..jdl: beta, beta_integral, signal_level, noise_level, sde_coefficients,
              run_steps,
              IntegratorState, RNGNoise, RecordedNoise, AbstractDrawDistribution,
              levels, integrator_step, AbstractIntegrator, Predictor, ScorePrediction, SDE, LinearSchedule, VpTimer,
-             AbstractDenoiser, Denoiser, DenoiserState, denoiser_step, base_denoiser, EulerIntegrator
+             AbstractDenoiser, Denoiser, DenoiserState, denoiser_step, base_denoiser, EulerIntegrator,
+             generate
 
 import ..jdl                     # to add methods to jdl's interface functions (CountingNoise)
 using Random: AbstractRNG, Xoshiro, default_rng
@@ -407,6 +408,23 @@ function recorded_noise_for(f::F, state::IntegratorState, n::Integer,
                             invariants::Vararg{Any, N}; rng::AbstractRNG) where {F, N}
     T = number_type(state.position)
     return RecordedNoise(randn(rng, T, count_draws(f, state, n, invariants...)))
+end
+
+"""
+    recorded_noise_for(denoiser, c, θ; n_particles, rng)
+
+A `RecordedNoise` of exactly the length a call of [`generate`](@ref jdl.generate)`(denoiser,
+c, θ; n_particles)` draws, including the initial draw (D72), filled with standard normal
+values from `rng` in the denoiser's number type (D68, D76).
+
+Counting runs `generate` once on the plain path with a noise source that returns zeros and
+counts, so the network is evaluated for every step. The count does not depend on the values
+drawn (D2, D2b, D62, D66). `rng` is required (D16).
+"""
+function recorded_noise_for(denoiser::AbstractDenoiser, c, θ; n_particles::Integer, rng::AbstractRNG)
+    counted = generate(denoiser, c, θ; n_particles, noise = CountingNoise(0))
+    T = number_type(base_denoiser(denoiser))
+    return RecordedNoise(randn(rng, T, counted.state.integrator_state.noise.count))
 end
 
 # Network returning the exact score of Gaussian data N(μ, s² I) under `model`, in the number
