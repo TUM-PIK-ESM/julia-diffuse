@@ -1,0 +1,7 @@
+[deps]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+jdl = "a2be057d-976d-4a0e-80c2-33fe0d909b1b"
+
+
+[sources]
+jdl = {path = "../.."}
