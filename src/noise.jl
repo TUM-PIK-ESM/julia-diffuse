@@ -84,9 +84,10 @@ struct UniformDraw <: AbstractDrawDistribution end
 """
     draw(source, distribution, T, dims) -> (values, source′)
 
-Draw an array of number type `T` and shape `dims` (a tuple) from `distribution`, and
-return it with the noise source to use for the next draw (D17, D68). Steps may draw
-several times, in any order; always continue with the returned source.
+Draw an array of number type `T` (a floating-point type) and shape `dims` (a tuple) from
+`distribution` ([`GaussianDraw`](@ref) or [`UniformDraw`](@ref)), and return it with the
+noise source to use for the next draw (D17, D68). Steps may draw several times, in any
+order; always continue with the returned source.
 """
 function draw end
 
@@ -198,6 +199,7 @@ Gaussian and uniform draws read the same recording; the distribution is not chec
   [`run_steps`](@ref) with a `RecordedNoise` in the state need Enzyme's runtime activity,
   `Enzyme.gradient(set_runtime_activity(Reverse), …)`. On the Reactant path, and with
   [`RNGNoise`](@ref) on either path, no extra setting is needed.
+
 # Arguments
 - `recording`: a vector of floating-point values. The cursor starts at 1.
 

@@ -14,8 +14,10 @@ abstract type AbstractIntegrator end
 One reverse step of `integrator` from the [`IntegratorState`](@ref) `state` (D69). The step
 index is `state.step`: the step moves from `grid_time(timer, state.step, T)` to
 `grid_time(timer, state.step + 1, T)` (D46), with `T = number_type(state.position)`, and
-returns a new state with the counter incremented by one. Randomness comes only from
-`state.noise` (D16, D68). Functional: `state` is not modified (D17).
+returns a new state with the counter incremented by one. Network quantities come from
+[`predict`](@ref)`(target, predictor, model, x, t, c, θ)`; the conditioning `c` and the
+parameters `θ` are passed on unchanged (D19). Randomness comes only from `state.noise`
+(D16, D68). Functional: `state` is not modified (D17).
 """
 function integrator_step end
 
@@ -129,7 +131,6 @@ noise end (`noise_end`, D54) and ``\\varepsilon`` one standard normal draw of th
 julia> EulerIntegrator(churn = StochasticChurn(rate = 40)).churn.rate
 40.0
 ```
-```
 """
 struct StochasticChurn{R<:Real} <: AbstractChurn
     rate::R
@@ -182,7 +183,7 @@ x_{k+1} = \\hat x_k + u(\\hat x_k, \\hat t_k)\\,(\\tau_{k+1} - \\hat t_k).
 - Randomness only through `churn` (D62); with `NoChurn()` nothing is drawn.
 
 # Arguments
-- `churn`: `NoChurn()` (default) or `StochasticChurn`.
+- `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
 
 # Example
 ```jldoctest
@@ -364,7 +365,8 @@ x_{k+1} = \\frac{\\sigma(\\tau_{k+1})}{\\hat\\sigma}\\hat x_k - \\alpha(\\tau_{k
   [`VpTimer`](@ref) with a small `eps`), the last steps have a large ``h``, and
   second-order convergence only sets in once the time step is small compared to `eps`.
   A grid that is dense near the data end, such as [`HeunTimer`](@ref), avoids this.
-# Arguments
+
+  # Arguments
 - `churn`: `NoChurn()` (default) or a [`StochasticChurn`](@ref).
 
 # Example

@@ -5,8 +5,10 @@ using ReactantCore: @trace, within_compile
 
 Supertype of loop strategies: how [`run_steps`](@ref) iterates (D2a).
 
-Built-in: [`TracedLoop`](@ref), [`UnrolledLoop`](@ref). The interface for custom
-strategies is not fixed yet (milestone 2, item T6).
+Built-in: [`TracedLoop`](@ref), [`UnrolledLoop`](@ref). Custom loop strategies are not
+supported yet: the interface a strategy implements is fixed together with
+`CheckpointedLoop`, which arrives with support for gradients through long sampling runs
+(D2a, D71).
 """
 abstract type AbstractLoopStrategy end
 
