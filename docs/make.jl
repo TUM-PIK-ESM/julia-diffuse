@@ -9,6 +9,7 @@ makedocs(
     pages = [
     "Home" => "index.md",
     "Design" => "design.md",
+    "Examples" => "examples.md",
     "API reference" => [
         "Diffusion models and schedules" => "api/models.md",
         "Timers" => "api/timers.md",

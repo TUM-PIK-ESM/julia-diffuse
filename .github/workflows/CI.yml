@@ -40,6 +40,22 @@ jobs:
       - run: julia --project=test/noreactant -e 'using Pkg; Pkg.instantiate()'
       - run: julia --project=test/noreactant test/noreactant/runtests.jl
 
+  examples:
+    name: Example (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [gaussian_mixture, lux_training, simulation_step]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12.6'
+      - uses: julia-actions/cache@v2
+      - run: julia --project=examples/${{ matrix.example }} -e 'using Pkg; Pkg.develop(path = "."); Pkg.instantiate()'
+      - run: julia --project=examples/${{ matrix.example }} examples/${{ matrix.example }}/main.jl
+  
   docs:
     name: Documentation
     runs-on: ubuntu-latest
