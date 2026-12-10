@@ -1,5 +1,5 @@
 using jdl.Testing: test_schedule_interface, test_diffusion_model_interface, test_timer_interface, test_prediction_interface,
-                   test_noise_source_interface, test_integrator_interface
+                   test_noise_source_interface, test_integrator_interface, test_denoiser_interface
 # A schedule whose integral disagrees with β (the Diffuse CosineSchedule failure mode).
 struct InconsistentSchedule <: AbstractSchedule end
 jdl.beta(::InconsistentSchedule, t) = 2 * t
@@ -57,6 +57,81 @@ function jdl.integrator_step(::DroppedNoiseIntegrator, model, timer, predictor, 
     return IntegratorState(s.position .+ z ./ 100, s.step + 1, s.noise)
 end
 
+# Test denoisers: each wraps a base Denoiser (D81). `unconditional_step` is the built-in step.
+unconditional_step(d, s, c, θ) = denoiser_step(base_denoiser(d), s, c, θ, nothing)
+
+# A valid custom denoiser that uses the measurement: shifts the position by y after the step.
+struct ShiftByMeasurementDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::ShiftByMeasurementDenoiser) = d.base
+function jdl.denoiser_step(d::ShiftByMeasurementDenoiser, s, c, θ, y)
+    r = unconditional_step(d, s, c, θ)
+    i = r.integrator_state
+    return DenoiserState(IntegratorState(i.position .+ y, i.step, i.noise), r.method_data)
+end
+
+# Returns a different Denoiser from base_denoiser than the one it holds (D81).
+struct WrongBaseDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::WrongBaseDenoiser) = Denoiser(d.base.model, d.base.timer, d.base.predictor,
+    d.base.integrator; sample_shape = (3,), number_type = jdl.number_type(d.base))
+jdl.denoiser_step(d::WrongBaseDenoiser, s, c, θ, y) = denoiser_step(d.base, s, c, θ, y)
+
+# Ignores the number type (D5f).
+struct WrongTypeDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::WrongTypeDenoiser) = d.base
+function jdl.denoiser_step(d::WrongTypeDenoiser, s, c, θ, y)
+    i = unconditional_step(d, s, c, θ).integrator_state
+    return DenoiserState(IntegratorState(Float64.(i.position), i.step, i.noise))
+end
+
+# Does not advance the step counter (D69).
+struct StuckCounterDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::StuckCounterDenoiser) = d.base
+function jdl.denoiser_step(d::StuckCounterDenoiser, s, c, θ, y)
+    i = unconditional_step(d, s, c, θ).integrator_state
+    return DenoiserState(IntegratorState(i.position, s.integrator_state.step, i.noise))
+end
+
+# Modifies its input state in place (D17).
+struct MutatingDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::MutatingDenoiser) = d.base
+function jdl.denoiser_step(d::MutatingDenoiser, s, c, θ, y)
+    r = unconditional_step(d, s, c, θ)
+    s.integrator_state.position .= r.integrator_state.position
+    return r
+end
+
+# Draws from the global generator (D16).
+struct GlobalRNGDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::GlobalRNGDenoiser) = d.base
+function jdl.denoiser_step(d::GlobalRNGDenoiser, s, c, θ, y)
+    i = unconditional_step(d, s, c, θ).integrator_state
+    x = i.position .+ randn(eltype(i.position), size(i.position)) ./ 100
+    return DenoiserState(IntegratorState(x, i.step, i.noise))
+end
+
+# Draws but returns the old noise source, so every step reuses the same values (D68).
+struct DroppedNoiseDenoiser{B} <: AbstractDenoiser
+    base::B
+end
+jdl.base_denoiser(d::DroppedNoiseDenoiser) = d.base
+function jdl.denoiser_step(d::DroppedNoiseDenoiser, s, c, θ, y)
+    i = unconditional_step(d, s, c, θ).integrator_state
+    z, _ = draw(i.noise, GaussianDraw(), eltype(i.position), size(i.position))
+    return DenoiserState(IntegratorState(i.position .+ z ./ 100, i.step, i.noise))
+end
+
 @testset "conformance: built-in components" begin
     test_schedule_interface(LinearSchedule(b_min = 0.1, b_max = 20.0))
     test_schedule_interface(CosineSchedule())
@@ -96,6 +171,11 @@ end
     test_integrator_interface(DPMpp2sIntegrator(churn = StochasticChurn(rate = 1)))
 
     test_integrator_interface(EulerMaruyamaIntegrator())
+
+    test_denoiser_interface(identity)
+    test_denoiser_interface(identity; integrator = HeunIntegrator(churn = StochasticChurn(rate = 1)))
+    test_denoiser_interface(identity; integrator = EulerMaruyamaIntegrator())
+    test_denoiser_interface(ShiftByMeasurementDenoiser; make_measurement = (T, n) -> fill(T(0.01), 2, n))
 
 end
 
@@ -141,6 +221,15 @@ end
         ts = @testset CaptureTestSet "integrator: $(nameof(typeof(broken)))" begin
             # attempt logs each exception it catches; capture the logs so they don't print
             @test_logs match_mode = :any test_integrator_interface(broken)
+        end
+        @test captured_failures(ts) >= 1
+        @test count_errors(ts) == 0
+    end
+
+    for make in (WrongBaseDenoiser, WrongTypeDenoiser, StuckCounterDenoiser, MutatingDenoiser,
+                 GlobalRNGDenoiser, DroppedNoiseDenoiser)
+        ts = @testset CaptureTestSet "denoiser: $(nameof(make))" begin
+            @test_logs match_mode = :any test_denoiser_interface(make)
         end
         @test captured_failures(ts) >= 1
         @test count_errors(ts) == 0
